@@ -175,6 +175,39 @@ def test_walk_forward_ragged_windows():
     pd.testing.assert_frame_equal(data, original)
 
 
+def test_future_bar_perturbation_invariance():
+    from .features import compute_features
+    from .features_v2 import compute_v2_row
+
+    rng = np.random.default_rng(7)
+    n = 60
+    c = 100 * np.exp(np.cumsum(rng.normal(0.0005, 0.01, n)))
+    o = np.hstack([c[0], c[:-1]])
+    h = np.maximum(o, c) * 1.01
+    l = np.minimum(o, c) * 0.99
+    v = rng.integers(100_000, 1_000_000, n).astype(float)
+    spy = 400 * np.exp(np.cumsum(rng.normal(0.0003, 0.008, n)))
+    sec = np.stack([c * 0.95, c * 1.05])
+
+    t = 40
+    f1_base = compute_features(c[: t + 1])
+    f2_base = compute_v2_row(o[: t + 1], h[: t + 1], l[: t + 1], c[: t + 1], v[: t + 1], spy[: t + 1], sec[:, : t + 1])
+
+    # Wildly perturb all bars strictly after t
+    c_mut = c.copy(); c_mut[t + 1 :] *= 3.7
+    o_mut = o.copy(); o_mut[t + 1 :] *= 0.2
+    h_mut = h.copy(); h_mut[t + 1 :] *= 4.0
+    l_mut = l.copy(); l_mut[t + 1 :] *= 0.1
+    v_mut = v.copy(); v_mut[t + 1 :] = 0.0
+    spy_mut = spy.copy(); spy_mut[t + 1 :] *= 2.5
+    sec_mut = sec.copy(); sec_mut[:, t + 1 :] *= 0.4
+
+    f1_mut = compute_features(c_mut[: t + 1])
+    f2_mut = compute_v2_row(o_mut[: t + 1], h_mut[: t + 1], l_mut[: t + 1], c_mut[: t + 1], v_mut[: t + 1], spy_mut[: t + 1], sec_mut[:, : t + 1])
+    assert f1_base == f1_mut
+    assert f2_base == f2_mut
+
+
 def main():
     test_majority_uses_training_split()
     print("  ok  training-only majority in learned-class order")
@@ -186,7 +219,9 @@ def main():
     print("  ok  ragged train/validation and validation/test label windows")
     test_walk_forward_ragged_windows()
     print("  ok  ragged walk-forward label windows and late listings")
-    print("5 evaluation-integrity checks passed")
+    test_future_bar_perturbation_invariance()
+    print("  ok  future-bar perturbation invariance")
+    print("6 evaluation-integrity checks passed")
 
 
 if __name__ == "__main__":

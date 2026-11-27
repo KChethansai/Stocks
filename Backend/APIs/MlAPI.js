@@ -9,6 +9,7 @@ import { getModelStatus } from '../ml/trainedPredictor.js'
 import { activeReleaseId, verifyInstalled, checkRuntime } from '../ml/modelRelease.js'
 import { predictionLogModel } from '../models/PredictionLogModel.js'
 import { resolvePredictionAccuracy } from '../ml/accuracyResolver.js'
+import { summarizeAccuracyLogs } from '../ml/accuracyStats.js'
 
 export const mlApp = exp.Router()
 
@@ -184,6 +185,7 @@ mlApp.get('/model-status', async (req, res, next) => {
     return res.status(200).json({
       releaseId: activeReleaseCached(),
       approved: verification.ok,
+      canonicalPresent: trainedHorizons.length === horizons.length,
       trainedHorizons,
       heuristicFallback: trainedHorizons.length < horizons.length ? 'active' : 'standby',
       featureSchema: 'features-v1.0',
@@ -472,52 +474,47 @@ mlApp.patch('/alerts/:id/read', async (req, res, next) => {
 
 // Prediction accuracy (authenticated; logs are global model telemetry).
 mlApp.use('/accuracy', verifyToken('USER'))
+const buildAccuracyFilter = (req, extra = {}) => {
+  const query = { ...extra }
+  const horizon = Number.parseInt(req.query.horizon, 10)
+  if (Number.isInteger(horizon) && horizon >= 1 && horizon <= 5) {
+    query.horizonDays = horizon
+  }
+  if (typeof req.query.provenance === 'string' && ['trained', 'heuristic', 'experimental', 'legacy', 'unknown'].includes(req.query.provenance)) {
+    query.provenance = req.query.provenance
+  }
+  if (typeof req.query.releaseId === 'string' && req.query.releaseId.trim()) {
+    query.releaseId = req.query.releaseId.trim().slice(0, 80)
+  }
+  return query
+}
+
 const accuracySummary = async (query, limit = 30) => {
-  const logs = await predictionLogModel.find({ ...query, resolvedAt: { $ne: null } }).sort({ resolvedAt: -1 }).limit(limit).lean()
-  if (logs.length < 10) return { insufficientData: true, resolved: logs.length, predictions: logs }
-  const correct = logs.filter((l) => l.wasCorrect).length
-  const byDirection = {}
-  for (const direction of ['UP', 'DOWN', 'NEUTRAL']) {
-    const rows = logs.filter((l) => l.direction === direction)
-    byDirection[direction] = { total: rows.length, correct: rows.filter((l) => l.wasCorrect).length, precision: rows.length ? rows.filter((l) => l.wasCorrect).length / rows.length : null }
-  }
-  const byModel = {}
-  for (const log of logs) {
-    const m = log.model || 'unknown'
-    byModel[m] = byModel[m] || { total: 0, correct: 0 }
-    byModel[m].total += 1
-    if (log.wasCorrect) byModel[m].correct += 1
-  }
-  for (const m of Object.keys(byModel)) byModel[m].accuracy = byModel[m].total ? byModel[m].correct / byModel[m].total : null
-  // Phase 1.6: per-release breakdown so cross-version aggregation cannot
-  // misattribute old heuristic outcomes to the current trained bundle.
-  // Logs without a releaseId predate provenance tracking (legacy/unknown).
-  const byRelease = {}
-  for (const log of logs) {
-    const r = log.releaseId || 'legacy/unknown'
-    byRelease[r] = byRelease[r] || { total: 0, correct: 0 }
-    byRelease[r].total += 1
-    if (log.wasCorrect) byRelease[r].correct += 1
-  }
-  for (const r of Object.keys(byRelease)) byRelease[r].accuracy = byRelease[r].total ? byRelease[r].correct / byRelease[r].total : null
-  const buckets = Array.from({ length: 10 }, (_, bucket) => {
-    const rows = logs.filter((l) => Math.min(9, Math.floor(l.confidence * 10)) === bucket)
-    return { bucket, confidence: `${bucket * 10}-${bucket * 10 + 10}%`, total: rows.length, hitRate: rows.length ? rows.filter((l) => l.wasCorrect).length / rows.length : null }
-  })
-  return { insufficientData: false, accuracy: correct / logs.length, total: logs.length, correct, byDirection, byModel, byRelease, calibration: buckets, predictions: logs }
+  const logs = await predictionLogModel
+    .find({ ...query, resolvedAt: { $ne: null } })
+    .sort({ resolvedAt: -1 })
+    .limit(limit)
+    .lean()
+  return summarizeAccuracyLogs(logs)
 }
 
 mlApp.get('/accuracy/:symbol', async (req, res, next) => {
   try {
     if (isDemoAccuracyEnabled()) return res.json(demoAccuracy)
-    return res.json(await accuracySummary({ symbol: req.params.symbol.toUpperCase() }, Math.min(100, Math.max(1, Number(req.query.limit) || 30))))
+    const symbol = req.params.symbol?.toUpperCase()?.trim()
+    if (!isValidSymbol(symbol)) {
+      return res.status(400).json({ message: 'Invalid stock symbol' })
+    }
+    const query = buildAccuracyFilter(req, { symbol })
+    return res.json(await accuracySummary(query, Math.min(100, Math.max(1, Number(req.query.limit) || 30))))
   } catch (e) { next(e) }
 })
 mlApp.get('/accuracy', async (req, res, next) => {
   try {
     if (isDemoAccuracyEnabled()) return res.json(demoAccuracy)
-    const logs = await predictionLogModel.find({ resolvedAt: { $ne: null } }).sort({ resolvedAt: -1 }).limit(1000).lean()
-    const summary = await accuracySummary({}, 1000)
+    const query = buildAccuracyFilter(req)
+    const summary = await accuracySummary(query, 1000)
+    const logs = summary.predictions || []
     let streak = 0; let streakType = null
     for (const log of logs) { const type = log.wasCorrect ? 'win' : 'loss'; if (!streakType) streakType = type; if (type !== streakType) break; streak += 1 }
     return res.json({ ...summary, currentStreak: streak, streakType })

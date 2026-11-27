@@ -86,3 +86,42 @@ export function resolveMarketState(providerState, providerTime, timeZone) {
   }
   return deriveMarketState(providerTime, timeZone)
 }
+
+/**
+ * Format a Date as YYYY-MM-DD in America/New_York (or null on invalid Date).
+ */
+export function usSessionDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date)
+  const get = (t) => parts.find((p) => p.type === t)?.value
+  const y = get('year')
+  const m = get('month')
+  const d = get('day')
+  return y && m && d ? `${y}-${m}-${d}` : null
+}
+
+/**
+ * Most recent fully completed US regular trading session (YYYY-MM-DD in ET).
+ * Mirrors `ml/python/refresh.py:last_completed_us_session` (16:05 ET cutoff).
+ */
+export function lastCompletedUsSession(now = new Date()) {
+  const local = exchangeLocalParts(now, 'America/New_York')
+  const baseDateStr = usSessionDate(now)
+  if (!local || !baseDateStr) return null
+  const [y, m, d] = baseDateStr.split('-').map(Number)
+  // Step in calendar UTC days from the ET date components so DST never shifts dates.
+  const cursor = new Date(Date.UTC(y, m - 1, d))
+  const stepBack = (days) => cursor.setUTCDate(cursor.getUTCDate() - days)
+  if (local.weekday === 'Sat') stepBack(1)
+  else if (local.weekday === 'Sun') stepBack(2)
+  else if (local.minute < REGULAR_CLOSE_MINUTE + 5) {
+    stepBack(1)
+    while (cursor.getUTCDay() === 0 || cursor.getUTCDay() === 6) stepBack(1)
+  }
+  return cursor.toISOString().slice(0, 10)
+}
