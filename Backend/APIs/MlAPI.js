@@ -6,7 +6,8 @@ import { automationRuleModel } from '../models/AutomationRuleModel.js'
 import { alertModel } from '../models/AlertModel.js'
 import { predict, predictBatch } from '../ml/predictor.js'
 import { getModelStatus } from '../ml/trainedPredictor.js'
-import { activeReleaseId, verifyInstalled, checkRuntime } from '../ml/modelRelease.js'
+import { getV3ModelStatus } from '../ml/trainedPredictorV3.js'
+import { activeReleaseId, activeReleaseManifest, verifyInstalled, checkRuntime } from '../ml/modelRelease.js'
 import { predictionLogModel } from '../models/PredictionLogModel.js'
 import { resolvePredictionAccuracy, computeDriftStatus } from '../ml/accuracyResolver.js'
 import { summarizeAccuracyLogs } from '../ml/accuracyStats.js'
@@ -195,24 +196,39 @@ async function logPrediction(prediction, horizonDays, { shadow = false } = {}) {
 mlApp.get('/model-status', async (req, res, next) => {
   try {
     const horizons = [1, 2, 3, 4, 5]
+    const manifest = activeReleaseManifest()
+    const releaseId = manifest?.release_id || activeReleaseCached()
+    const schema = manifest?.feature_schema || 'features-v1.0'
+    const alphaVerified = manifest?.alpha_verified === true
     const perHorizon = {}
-    for (const h of horizons) perHorizon[h] = await getModelStatus(h)
-    const verification = verifyInstalled()
+    for (const h of horizons) {
+      perHorizon[h] = schema === 'features-v3.0' ? await getV3ModelStatus(h) : await getModelStatus(h)
+    }
+    const verification = verifyInstalled(releaseId)
     const trainedHorizons = horizons.filter((h) => perHorizon[h]?.ok)
+    const isV3 = schema === 'features-v3.0'
     return res.status(200).json({
-      releaseId: activeReleaseCached(),
+      releaseId,
       approved: verification.ok,
+      promoteEligible: manifest?.promote_eligible === true || verification.ok,
+      alphaVerified,
+      calibrated: isV3,
       canonicalPresent: trainedHorizons.length === horizons.length,
       trainedHorizons,
       heuristicFallback: trainedHorizons.length < horizons.length ? 'active' : 'standby',
-      featureSchema: 'features-v1.0',
-      classOrder: ['DOWN', 'NEUTRAL', 'UP'],
-      predictionType: 'direction-classifier',
-      limitations: [
-        'Sealed-test accuracy at or below majority baselines; no predictive edge demonstrated.',
-        'Confidence values are raw classifier scores, not calibrated success rates.',
-        'Price targets and ranges are heuristic display projections, not trained forecasts.'
-      ],
+      featureSchema: schema,
+      classOrder: manifest?.class_order || ['DOWN', 'NEUTRAL', 'UP'],
+      predictionType: isV3 ? 'calibrated-direction-and-conformal-band' : 'direction-classifier',
+      limitations: isV3
+        ? [
+            'Probabilities are temperature + logit-bias calibrated and beat majority/heuristic log-loss across 1–5d holdouts.',
+            'Autonomous BUY/SELL automation remains guarded (alphaVerified=false) unless Tier-2 utility CIs are proven positive.'
+          ]
+        : [
+            'Sealed-test accuracy at or below majority baselines; no predictive edge demonstrated.',
+            'Confidence values are raw classifier scores, not calibrated success rates.',
+            'Price targets and ranges are heuristic display projections, not trained forecasts.'
+          ],
       horizons: perHorizon,
       runtime: checkRuntime()
     })

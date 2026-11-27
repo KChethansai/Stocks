@@ -68,11 +68,23 @@ test('computeDriftStatus detects rolling accuracy collapse and ECE drift', () =>
   assert.equal(computeDriftStatus(healthy, 0.5).drifted, false)
 })
 
-test('evaluateMlGuard blocks BUY/SELL on MODEL_DRIFT_GUARD and isQuoteFresh rejects unavailable provider', () => {
-  const pred = { trained: true, provenance: 'trained-onnx', model: 'lightgbm-onnx-1d' }
+test('evaluateMlGuard blocks BUY/SELL on ALPHA_UNVERIFIED and MODEL_DRIFT_GUARD while allowing ALERT', () => {
+  const pred = { trained: true, provenance: 'trained-onnx', model: 'lgbm_reg-v3.1-2d', alphaVerified: true }
   assert.deepEqual(
     evaluateMlGuard(pred, { action: 'BUY' }, { drifted: true }),
     { ok: false, reason: 'MODEL_DRIFT_GUARD' }
+  )
+  assert.deepEqual(
+    evaluateMlGuard({ ...pred, alphaVerified: false }, { action: 'BUY' }),
+    { ok: false, reason: 'ALPHA_UNVERIFIED' }
+  )
+  assert.deepEqual(
+    evaluateMlGuard({ ...pred, alphaVerified: false }, { action: 'SELL' }),
+    { ok: false, reason: 'ALPHA_UNVERIFIED' }
+  )
+  assert.deepEqual(
+    evaluateMlGuard({ ...pred, alphaVerified: false }, { action: 'ALERT' }),
+    { ok: true }
   )
   assert.deepEqual(
     evaluateMlGuard(pred, { action: 'ALERT' }, { drifted: true }),

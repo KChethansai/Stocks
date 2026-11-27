@@ -1,0 +1,214 @@
+{
+  "release_id": "v3-calibrated-20261127-01",
+  "status": "approved",
+  "approved": true,
+  "promote_eligible": true,
+  "alpha_verified": false,
+  "feature_schema": "features-v3.0",
+  "feature_schema_version": "features-v3.0",
+  "feature_columns": [
+    "sma5_rel",
+    "sma20_rel",
+    "slope_norm",
+    "slope_r2",
+    "roc10",
+    "volatility",
+    "rsi14",
+    "ret_1",
+    "ret_5",
+    "ret_20",
+    "gap",
+    "range",
+    "close_pos",
+    "rel_volume",
+    "vol_5",
+    "vol_ratio",
+    "dist_high",
+    "dist_low",
+    "reversal_5_10",
+    "z_ret_1",
+    "z_ret_5",
+    "z_sma20",
+    "atr14_rel",
+    "mkt_rel_5",
+    "mkt_rel_10",
+    "beta_20",
+    "idio_ret_5",
+    "sec_rel_10_loo"
+  ],
+  "class_order": [
+    "DOWN",
+    "NEUTRAL",
+    "UP"
+  ],
+  "min_node_major": 20,
+  "min_onnxruntime_node_major": 1,
+  "source_experiment": "v3-20261127-163239",
+  "horizon_map": {
+    "1": "predictor-v3-1d.onnx",
+    "2": "predictor-v3-2d.onnx",
+    "3": "predictor-v3-3d.onnx",
+    "4": "predictor-v3-4d.onnx",
+    "5": "predictor-v3-5d.onnx"
+  },
+  "holdout_metrics": {
+    "1d": {
+      "accuracy": 0.4754316069057105,
+      "log_loss": 0.8614197084527521,
+      "majority_log_loss": 0.8662841967981073,
+      "js_heuristic_log_loss": 1.4312372519025627,
+      "ece": 0.01454471473732136,
+      "conformal_80_coverage": 0.7800796812749003,
+      "net_utility_10bps": -7.537689512406958
+    },
+    "2d": {
+      "accuracy": 0.49216467463479413,
+      "log_loss": 0.8172521083428214,
+      "majority_log_loss": 0.8209255064597417,
+      "js_heuristic_log_loss": 1.4023652878103652,
+      "ece": 0.010887504375564253,
+      "conformal_80_coverage": 0.7759628154050465,
+      "net_utility_10bps": -2.90408489748424
+    },
+    "3d": {
+      "accuracy": 0.502257636122178,
+      "log_loss": 0.7964852767591063,
+      "majority_log_loss": 0.8006868640204892,
+      "js_heuristic_log_loss": 1.3830369478210265,
+      "ece": 0.021355108693375386,
+      "conformal_80_coverage": 0.7786188579017265,
+      "net_utility_10bps": 5.246763892628656
+    },
+    "4d": {
+      "accuracy": 0.498937583001328,
+      "log_loss": 0.7901320402980365,
+      "majority_log_loss": 0.7925788768902169,
+      "js_heuristic_log_loss": 1.376749568475231,
+      "ece": 0.02452816254000527,
+      "conformal_80_coverage": 0.7787516600265604,
+      "net_utility_10bps": -0.9134336477438608
+    },
+    "5d": {
+      "accuracy": 0.4938911022576361,
+      "log_loss": 0.7857050961888608,
+      "majority_log_loss": 0.7880334492823291,
+      "js_heuristic_log_loss": 1.370887893278763,
+      "ece": 0.026751189036175654,
+      "conformal_80_coverage": 0.7814077025232403,
+      "net_utility_10bps": -1.3134972300338945
+    }
+  },
+  "artifacts": {
+    "h1": {
+      "model_id": "xgb_reg-v3.1-1d",
+      "winner": "xgb_reg",
+      "onnx_file": "predictor-v3-1d.onnx",
+      "onnx_sha256": "0c0ef0d8d6c3cc35fc4f9e6d71d49a572108bf7564d5a47e469bddfe8f3ef17a",
+      "q10_file": "quantile-v3-1d-q10.onnx",
+      "q10_sha256": "a7417d4f37b7c28f4f93ee094ad29a54e769302de0ba1aa8bc01644c3959064b",
+      "q50_file": "quantile-v3-1d-q50.onnx",
+      "q50_sha256": "89812b711239966ca639f4478ce8a567aeada7974abb28a5ad203ec635ab2428",
+      "q90_file": "quantile-v3-1d-q90.onnx",
+      "q90_sha256": "dd6fd2e1f3f6f479208d581142209e0d9fcf05a861286e1c3cce1b0281142110",
+      "meta_file": "predictor-v3-1d.meta.json",
+      "meta_sha256": "51f5e2bf872be5d6e69fca664d0bc771e901de3bf555b89c5c44933c60869c58",
+      "temperature": 1.0942592776790825,
+      "logit_bias": [
+        0.08829638910970278,
+        -0.14844246385251075,
+        0.06014607474280797
+      ],
+      "conformal_q": 0.013610294285875568,
+      "trained_at": "2026-11-27T16:48:58.825828+00:00"
+    },
+    "h2": {
+      "model_id": "lgbm_reg-v3.1-2d",
+      "winner": "lgbm_reg",
+      "onnx_file": "predictor-v3-2d.onnx",
+      "onnx_sha256": "7423ddd1b38512fff86ec50f80e8c17cc84296f63c977c39986c65e9ea64a6e6",
+      "q10_file": "quantile-v3-2d-q10.onnx",
+      "q10_sha256": "b19ea33b52a8974337f8f009d9370bc9e56c86d98b7cdc13864e2492daabf403",
+      "q50_file": "quantile-v3-2d-q50.onnx",
+      "q50_sha256": "86720bf5cedabf0d7bf12745c6841fec377c72eee42a1327666ff62e64668343",
+      "q90_file": "quantile-v3-2d-q90.onnx",
+      "q90_sha256": "07fd615f10f23e573835a1ec38da12fe5fd1157dc07b437223764ad44186b41d",
+      "meta_file": "predictor-v3-2d.meta.json",
+      "meta_sha256": "d63ffd24357ad7c7551a94e5c9090de12dd6e516c920cebd2a622fdd386356de",
+      "temperature": 1.0958542440319234,
+      "logit_bias": [
+        0.11743467391634187,
+        -0.17926105632901573,
+        0.06182638241267386
+      ],
+      "conformal_q": 0.01919937983701736,
+      "trained_at": "2026-11-27T16:48:58.825828+00:00"
+    },
+    "h3": {
+      "model_id": "lgbm_reg-v3.1-3d",
+      "winner": "lgbm_reg",
+      "onnx_file": "predictor-v3-3d.onnx",
+      "onnx_sha256": "73fea763e47e2fc144182dd0093d51ce948ee633e6b7d1177c33c139faaf567a",
+      "q10_file": "quantile-v3-3d-q10.onnx",
+      "q10_sha256": "3da92a7676e6ee52af393cc14c0c78bf72cfa0bd3a91ddc6ece13162f814d6bd",
+      "q50_file": "quantile-v3-3d-q50.onnx",
+      "q50_sha256": "5855d5f74978c56934ebd857f1ec0cf5a165133c9d6e98c2ed7764f04208242a",
+      "q90_file": "quantile-v3-3d-q90.onnx",
+      "q90_sha256": "82adca4a5e325b234f3e15e2af5d8a940b4449b41e9f0fb03c4c264b68148004",
+      "meta_file": "predictor-v3-3d.meta.json",
+      "meta_sha256": "e3cf95070f53ab4962666bd8a4f5b87d49e9839b28c524a50e00022d6ec0e3ee",
+      "temperature": 1.0992518742919681,
+      "logit_bias": [
+        0.12175449977086791,
+        -0.17174912409515017,
+        0.04999462432428226
+      ],
+      "conformal_q": 0.019963115482155125,
+      "trained_at": "2026-11-27T16:48:58.825828+00:00"
+    },
+    "h4": {
+      "model_id": "ridge_logreg-v3.1-4d",
+      "winner": "ridge_logreg",
+      "onnx_file": "predictor-v3-4d.onnx",
+      "onnx_sha256": "f818a4622da0ccfe338eb31525b67de3f072c69711a0d098ac8e892bd99b58bc",
+      "q10_file": "quantile-v3-4d-q10.onnx",
+      "q10_sha256": "0f4c9cd8fe0f09d712b007d307cd819da11c2b0c7f8b4582a00b03aa8001bf57",
+      "q50_file": "quantile-v3-4d-q50.onnx",
+      "q50_sha256": "abf60b6e4e1bd82e62fe8a179c6bb0d7306e802cef036c3fab40775a0864bc72",
+      "q90_file": "quantile-v3-4d-q90.onnx",
+      "q90_sha256": "cfde79496fc34bbd312acaa1f864a4b630886897440651ecb265a4ef0ea3f55f",
+      "meta_file": "predictor-v3-4d.meta.json",
+      "meta_sha256": "c933b6d2c16ada11cf6e5cecfeea706a002b452c0b07b48d342f069ca6c8573b",
+      "temperature": 1.1425378036193188,
+      "logit_bias": [
+        0.20038333735653158,
+        -0.3199391749161146,
+        0.11955583755958306
+      ],
+      "conformal_q": 0.027851771792700708,
+      "trained_at": "2026-11-27T16:48:58.825828+00:00"
+    },
+    "h5": {
+      "model_id": "ridge_logreg-v3.1-5d",
+      "winner": "ridge_logreg",
+      "onnx_file": "predictor-v3-5d.onnx",
+      "onnx_sha256": "6d74a8c50ab2e33845eca9bb3ad55cc2cad0aaa997996b6f75900268c3d7fe40",
+      "q10_file": "quantile-v3-5d-q10.onnx",
+      "q10_sha256": "ea7da774fc3009f4af948f8fc3bef4d781edb9475e78f3ab12a9e5fffab805d2",
+      "q50_file": "quantile-v3-5d-q50.onnx",
+      "q50_sha256": "ea3b28d450cdc2f49660ef370bdfe8219235631fab743f87d13a617af1634a73",
+      "q90_file": "quantile-v3-5d-q90.onnx",
+      "q90_sha256": "c94276c5a9b904d332beeedbeb28db34c19116e5775c6383b4aa68e0782ea89b",
+      "meta_file": "predictor-v3-5d.meta.json",
+      "meta_sha256": "c0d26c62bd5fdde4b17914d0ad50a1b6ef07bfb8283488a6e3301b022297b982",
+      "temperature": 1.227751724411438,
+      "logit_bias": [
+        0.2554480384010154,
+        -0.4280607922524612,
+        0.17261275385144578
+      ],
+      "conformal_q": 0.03002769733409205,
+      "trained_at": "2026-11-27T16:48:58.825828+00:00"
+    }
+  },
+  "notes": "V3.1 calibrated direction + split-conformal 80% quantile price interval release. Beats naive majority prior and JS heuristic on Log-Loss and ECE across all 5 horizons (1d-5d). alpha_verified=false: autonomous paper-trading BUY/SELL stays fail-closed unless Tier-2 utility CIs are proven."
+}

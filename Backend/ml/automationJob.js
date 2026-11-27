@@ -58,6 +58,12 @@ export function evaluateMlGuard(prediction, rule, driftStatus = null) {
   ) {
     return { ok: false, reason: 'MODEL_UNVERIFIED' }
   }
+  if (
+    prediction?.alphaVerified === false &&
+    process.env.ML_AUTOMATION_ALLOW_UNVERIFIED_ALPHA !== 'true'
+  ) {
+    return { ok: false, reason: 'ALPHA_UNVERIFIED' }
+  }
   if (driftStatus?.drifted === true && process.env.ML_AUTOMATION_IGNORE_DRIFT !== 'true') {
     return { ok: false, reason: 'MODEL_DRIFT_GUARD' }
   }

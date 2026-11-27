@@ -12,6 +12,7 @@ import path from 'node:path'
 import { readCachedHistory, ensureHistory } from './history.js'
 import { computeV3Row, V3_COLUMNS, V3_MIN_CANDLES } from './featuresV3.js'
 import { V3_SECTOR_OF, V3_SECTORS } from './sectorMap.js'
+import { MODELS_DIR, activeReleaseId, activeAlphaVerified, activeFeatureSchema, EXPERIMENTAL_MODEL_PATTERN } from './modelRelease.js'
 
 const CLASS_ORDER = ['DOWN', 'NEUTRAL', 'UP']
 const v3SessionCache = new Map()
@@ -35,6 +36,7 @@ async function loadV3HorizonBundle(baseDir, horizon) {
   const onnxDir = existsSync(path.join(resolvedDir, 'onnx', `predictor-v3-${h}d.onnx`))
     ? path.join(resolvedDir, 'onnx')
     : resolvedDir
+  const prodMetaPath = path.join(resolvedDir, `predictor-v3-${h}d.meta.json`)
   const reportPath = path.join(resolvedDir, `report-v3-${h}d.json`)
   const fixturePath = path.join(onnxDir, `fixture-v3-${h}d.json`)
   const clsPath = path.join(onnxDir, `predictor-v3-${h}d.onnx`)
@@ -48,9 +50,14 @@ async function loadV3HorizonBundle(baseDir, horizon) {
   }
 
   let meta = null
-  if (existsSync(reportPath)) meta = JSON.parse(readFileSync(reportPath, 'utf8'))
+  if (existsSync(prodMetaPath)) meta = JSON.parse(readFileSync(prodMetaPath, 'utf8'))
+  else if (existsSync(reportPath)) meta = JSON.parse(readFileSync(reportPath, 'utf8'))
   else if (existsSync(fixturePath)) meta = JSON.parse(readFileSync(fixturePath, 'utf8'))
-  if (!meta || !Array.isArray(meta.feature_columns)) {
+  if (!meta || meta.synthetic || !Array.isArray(meta.feature_columns)) {
+    v3SessionCache.set(key, null)
+    return null
+  }
+  if (EXPERIMENTAL_MODEL_PATTERN.test(meta.model_id || '')) {
     v3SessionCache.set(key, null)
     return null
   }
@@ -68,20 +75,45 @@ async function loadV3HorizonBundle(baseDir, horizon) {
       q10Sess,
       q50Sess,
       q90Sess,
+      meta,
       featureColumns: meta.feature_columns,
       temperature: Number(meta.temperature) || 1.0,
       logitBias: Array.isArray(meta.logit_bias) && meta.logit_bias.length === 3
         ? meta.logit_bias.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
         : [0, 0, 0],
       conformalQ: Number(meta.conformal_q) || 0.0,
-      winner: meta.winner || 'xgb_reg',
-      releaseId: path.basename(resolvedDir)
+      alphaVerified: meta.alpha_verified === true,
+      modelId: meta.model_id || `${meta.winner || 'v3'}-v3-${h}d`,
+      releaseId: meta.release_id || path.basename(resolvedDir)
     }
     v3SessionCache.set(key, bundle)
     return bundle
   } catch {
     v3SessionCache.set(key, null)
     return null
+  }
+}
+
+export async function getV3ModelStatus(horizonDays = 1, baseDir = MODELS_DIR) {
+  const h = Math.min(5, Math.max(1, Math.round(Number(horizonDays) || 1)))
+  const bundle = await loadV3HorizonBundle(baseDir, h)
+  if (!bundle) {
+    return { ok: false, horizon: h, reason: 'missing-bundle', modelsDir: baseDir }
+  }
+  return {
+    ok: true,
+    horizon: h,
+    model: bundle.modelId,
+    releaseId: activeReleaseId(),
+    featureSchema: 'features-v3.0',
+    alphaVerified: bundle.alphaVerified,
+    classes: bundle.meta.classes || CLASS_ORDER,
+    trained_at: bundle.meta.trained_at || null,
+    temperature: bundle.temperature,
+    conformal_q: bundle.conformalQ,
+    synthetic: !!bundle.meta.synthetic,
+    inputs: bundle.clsSess.inputNames,
+    outputs: bundle.clsSess.outputNames
   }
 }
 
@@ -285,12 +317,26 @@ export async function warmV3ContextCache(symbols = ['SPY', 'QQQ', 'XLK', 'XLF', 
  * Reads ONLY warm-cached peer/SPY HistoryModel docs (`loadV3Inputs`).
  * Returns null cleanly when artifacts or warm context cache are unavailable.
  */
-export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releaseId = null } = {}) {
-  const dir = modelDir || process.env.ML_V3_MODEL_DIR || process.env.ML_SHADOW_DIR
+export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releaseId = null, v3Context = null } = {}) {
+  const dir = modelDir || (activeFeatureSchema() === 'features-v3.0' ? MODELS_DIR : (process.env.ML_V3_MODEL_DIR || process.env.ML_SHADOW_DIR))
   if (!dir) return null
   const bundle = await loadV3HorizonBundle(dir, horizon)
   if (!bundle) return null
-  const inputRow = await loadV3Inputs(symbol, bundle.featureColumns)
+  let inputRow = null
+  if (v3Context?.candles && v3Context?.spyCandles) {
+    try {
+      inputRow = assembleV3Row(
+        v3Context.candles,
+        v3Context.spyCandles,
+        v3Context.peerCandles || [v3Context.spyCandles],
+        bundle.featureColumns
+      )
+    } catch {
+      inputRow = null
+    }
+  } else {
+    inputRow = await loadV3Inputs(symbol, bundle.featureColumns)
+  }
   if (!inputRow) return null
 
   try {
@@ -344,12 +390,17 @@ export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releas
       expectedChangePct: band.expectedChangePct,
       currentPrice: inputRow.lastClose,
       asOf: inputRow.asOf,
-      model: `${bundle.winner}-v3-${horizon}d`,
+      model: bundle.modelId,
       horizon,
       trained: true,
       calibrated: true,
-      provenance: 'experimental',
-      releaseId: releaseId || bundle.releaseId,
+      alphaVerified: modelDir ? bundle.alphaVerified : activeAlphaVerified(),
+      provenance: 'trained-onnx',
+      priceProjection: {
+        kind: 'trained-conformal-quantile',
+        note: 'Split-conformal 80% quantile price interval from calibrated V3 regressors.'
+      },
+      releaseId: releaseId || activeReleaseId(),
       featureSchema: 'features-v3.0'
     }
   } catch {

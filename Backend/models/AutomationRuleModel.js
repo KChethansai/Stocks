@@ -116,6 +116,7 @@ const automationRuleSchema = new Schema(
         'DAILY_CAP_REACHED',
         'PRICE_UNAVAILABLE',
         'MODEL_UNVERIFIED',
+        'ALPHA_UNVERIFIED',
         'MODEL_DRIFT_GUARD',
         'QUOTE_STALE',
         'EXPERIMENTAL_BLOCKED',
