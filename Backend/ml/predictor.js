@@ -1,5 +1,6 @@
 import { computeFeatures, loadFeatures, DEFAULT_LOOKBACK, MIN_CANDLES } from './features.js'
 import { scoreWithTrained } from './trainedPredictor.js'
+import { scoreWithV3 } from './trainedPredictorV3.js'
 import { activeReleaseId, FEATURE_SCHEMA } from './modelRelease.js'
 
 /**
@@ -366,6 +367,14 @@ export async function predict(symbol, options = {}) {
     const features = await loadFeatures(ticker, { lookback: options.lookback || DEFAULT_LOOKBACK })
     const base = scoreFeatures(features, { horizon })
     const predicted = await overlayTrained(base, features, horizon)
+    // Non-blocking optional V3 shadow scoring (fires only if ML_SHADOW_DIR is configured)
+    if (process.env.ML_SHADOW_DIR && typeof options.onShadow === 'function') {
+      void scoreWithV3(ticker, { horizon, modelDir: process.env.ML_SHADOW_DIR })
+        .then((shadow) => {
+          if (shadow) options.onShadow(shadow)
+        })
+        .catch(() => {})
+    }
     return { symbol: ticker, ...predicted }
   } catch (err) {
     console.error(`[ML] predict(${ticker}) failed:`, err.message)

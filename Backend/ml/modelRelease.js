@@ -33,7 +33,10 @@ import {
   renameSync,
   rmSync,
   readdirSync,
+  createWriteStream,
 } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { Readable } from 'node:stream'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
@@ -80,11 +83,36 @@ export function loadManifest(releaseId = RELEASE_ID) {
   }
 }
 
-/** Active release id for provenance tagging — manifest file, else 'unreleased'. */
+/** Active release id for provenance tagging — releases/active.json -> manifest file -> 'unreleased'. */
 export function activeReleaseId() {
+  const activeCfgPath = path.join(RELEASES_DIR, 'active.json')
+  if (existsSync(activeCfgPath)) {
+    try {
+      const cfg = JSON.parse(readFileSync(activeCfgPath, 'utf8'))
+      if (cfg?.release_id) return String(cfg.release_id)
+    } catch {
+      /* fall through to canonical manifest */
+    }
+  }
   const loaded = loadManifest()
   if (loaded.ok && loaded.manifest?.release_id) return loaded.manifest.release_id
   return 'unreleased'
+}
+
+export function loadActiveReleaseConfig() {
+  const activeCfgPath = path.join(RELEASES_DIR, 'active.json')
+  if (existsSync(activeCfgPath)) {
+    try {
+      const cfg = JSON.parse(readFileSync(activeCfgPath, 'utf8'))
+      return {
+        release_id: String(cfg?.release_id || RELEASE_ID),
+        shadow_release_id: cfg?.shadow_release_id ? String(cfg.shadow_release_id) : null
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  return { release_id: RELEASE_ID, shadow_release_id: null }
 }
 
 const sha256File = (filePath) => {
@@ -101,7 +129,9 @@ const bundleFiles = (h) => [`predictor-${h}d.onnx`, `predictor-${h}d.meta.json`]
  * Exported so negative branches are unit-testable without touching checksums.
  * Returns { ok: true, model_id } or { ok: false, reason }.
  */
-export function validateBundleMeta(meta, entry, h) {
+export function validateBundleMeta(meta, entry, h, options = {}) {
+  const expectedCols = Array.isArray(options.featureColumns) ? options.featureColumns : FEATURE_COLUMNS
+  const allowExperimental = options.allowExperimental === true
   if (!meta || typeof meta !== 'object') return { ok: false, reason: 'invalid-meta' }
   if (meta.synthetic) return { ok: false, reason: 'synthetic-bundle-rejected' }
   if (!Array.isArray(meta.feature_columns) || !Array.isArray(meta.classes)) {
@@ -110,13 +140,13 @@ export function validateBundleMeta(meta, entry, h) {
   if (meta.model_id !== entry?.model_id || Number(meta.horizon) !== h) {
     return { ok: false, reason: 'mislabeled-artifact' }
   }
-  if (JSON.stringify(meta.feature_columns) !== JSON.stringify(FEATURE_COLUMNS)) {
+  if (JSON.stringify(meta.feature_columns) !== JSON.stringify(expectedCols)) {
     return { ok: false, reason: 'feature-schema-mismatch' }
   }
   if (JSON.stringify(meta.classes) !== JSON.stringify(CLASS_ORDER)) {
     return { ok: false, reason: 'class-order-mismatch' }
   }
-  if (EXPERIMENTAL_MODEL_PATTERN.test(meta.model_id || '')) {
+  if (!allowExperimental && EXPERIMENTAL_MODEL_PATTERN.test(meta.model_id || '')) {
     return { ok: false, reason: 'experimental-model-in-approved-slot' }
   }
   return { ok: true, model_id: meta.model_id }
@@ -297,15 +327,82 @@ export function rollbackRelease() {
   return { ok: verification.ok, restored_from: latest, verification }
 }
 
+/**
+ * Fetch a release tarball from an HTTPS (or localhost) URL, verify its SHA-256
+ * against `expectedSha256` (or `<url>.sha256`), and atomically install it.
+ * Fails closed on network error, missing checksum, or SHA-256 mismatch.
+ */
+export async function fetchRelease({
+  url,
+  expectedSha256 = null,
+  outTarball = tarballDefault(),
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (!url || typeof url !== 'string') return { ok: false, reason: 'missing-url' }
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return { ok: false, reason: 'invalid-url' }
+  }
+  const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+    return { ok: false, reason: 'insecure-url-rejected' }
+  }
+  let targetSha = expectedSha256 ? String(expectedSha256).trim().toLowerCase() : null
+  if (!targetSha) {
+    try {
+      const shaRes = await fetchImpl(`${url}.sha256`, { signal: AbortSignal.timeout(15_000) })
+      if (shaRes.ok) {
+        const text = await shaRes.text()
+        targetSha = text.trim().split(/\s+/)[0]?.toLowerCase() || null
+      }
+    } catch {
+      targetSha = null
+    }
+  }
+  if (!targetSha || !/^[a-f0-9]{64}$/.test(targetSha)) {
+    return { ok: false, reason: 'missing-or-invalid-sha256' }
+  }
+
+  mkdirSync(path.dirname(outTarball), { recursive: true })
+  const tmpTar = `${outTarball}.download`
+  try {
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) })
+    if (!res.ok || !res.body) {
+      return { ok: false, reason: `download-failed-http-${res.status || 'unknown'}` }
+    }
+    const ws = createWriteStream(tmpTar)
+    await pipeline(Readable.fromWeb(res.body), ws)
+    const actualSha = sha256File(tmpTar)
+    if (actualSha !== targetSha) {
+      rmSync(tmpTar, { force: true })
+      return { ok: false, reason: 'tarball-sha256-mismatch', expected: targetSha, actual: actualSha }
+    }
+    renameSync(tmpTar, outTarball)
+    const installed = installRelease(outTarball)
+    return { ...installed, sha256: actualSha, tarball: outTarball }
+  } catch (err) {
+    rmSync(tmpTar, { force: true })
+    return { ok: false, reason: `fetch-error: ${err?.message || err}` }
+  }
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [cmd, arg] = process.argv.slice(2)
+  const [cmd, arg, arg2] = process.argv.slice(2)
   const out = (obj) => {
     console.log(JSON.stringify(obj, null, 2))
     if (!obj.ok) process.exitCode = 1
   }
   if (cmd === 'status') {
-    out({ ok: true, release_id: activeReleaseId(), verification: verifyInstalled(), runtime: checkRuntime() })
+    out({
+      ok: true,
+      release_id: activeReleaseId(),
+      active_config: loadActiveReleaseConfig(),
+      verification: verifyInstalled(),
+      runtime: checkRuntime()
+    })
   } else if (cmd === 'verify') {
     const v = verifyInstalled()
     out({ ...v, runtime: checkRuntime() })
@@ -313,10 +410,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     out(packageRelease(arg || tarballDefault()))
   } else if (cmd === 'install') {
     out(installRelease(arg))
+  } else if (cmd === 'fetch') {
+    out(await fetchRelease({ url: arg, expectedSha256: arg2 }))
   } else if (cmd === 'rollback') {
     out(rollbackRelease())
   } else {
-    console.log('usage: node ml/modelRelease.js <status|verify|package [out]|install <tarball>|rollback>')
+    console.log('usage: node ml/modelRelease.js <status|verify|package [out]|install <tarball>|fetch <url> [sha256]|rollback>')
     process.exitCode = 2
   }
 }

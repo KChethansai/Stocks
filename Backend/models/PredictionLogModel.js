@@ -30,6 +30,14 @@ const predictionLogSchema = new Schema({
     default: null,
     index: true
   },
+  /** Whether log came from background shadow scorer (excluded from default accuracy). */
+  shadow: { type: Boolean, default: false, index: true },
+  /** Per-session deduplication key (releaseId:symbol:horizon:sessionDate). */
+  sessionKey: { type: String, default: null, index: true },
+  /** Optional V3 quantile/calibration telemetry. */
+  predictedQuantiles: { q10: Number, q50: Number, q90: Number },
+  conformalQ: { type: Number, default: null },
+  temperature: { type: Number, default: null },
   /** Why unresolvable, or resolver diagnostic (e.g. missing-candles). */
   resolutionReason: { type: String, default: null },
   /** Market-data session the prediction was based on (feature as-of). */

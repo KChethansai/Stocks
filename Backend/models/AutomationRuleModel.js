@@ -51,6 +51,13 @@ const automationRuleSchema = new Schema(
       min: 1,
       max: 10000
     },
+    /** Prediction horizon in trading sessions (1–5d). */
+    horizonDays: {
+      type: Number,
+      default: 1,
+      min: 1,
+      max: 5
+    },
     /**
      * BUY sizing: virtual cash to deploy per trigger. Shares bought =
      * floor(budgetPerTrade / price). `0` means fall back to `quantity`.
@@ -109,6 +116,7 @@ const automationRuleSchema = new Schema(
         'DAILY_CAP_REACHED',
         'PRICE_UNAVAILABLE',
         'MODEL_UNVERIFIED',
+        'MODEL_DRIFT_GUARD',
         'QUOTE_STALE',
         'EXPERIMENTAL_BLOCKED',
         'ERROR'

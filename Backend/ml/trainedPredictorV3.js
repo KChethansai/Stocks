@@ -7,9 +7,97 @@
  * or sector peers (holding <20ms p95 latency). Context warm-sync runs post-close
  * via `warmContextCache()` in automation/scheduler.
  */
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { readCachedHistory, ensureHistory } from './history.js'
 import { computeV3Row, V3_COLUMNS, V3_MIN_CANDLES } from './featuresV3.js'
 import { V3_SECTOR_OF, V3_SECTORS } from './sectorMap.js'
+
+const CLASS_ORDER = ['DOWN', 'NEUTRAL', 'UP']
+const v3SessionCache = new Map()
+let ortPromise = null
+
+const getOrt = () => {
+  if (!ortPromise) ortPromise = import('onnxruntime-node')
+  return ortPromise
+}
+
+export function clearV3Cache() {
+  v3SessionCache.clear()
+}
+
+async function loadV3HorizonBundle(baseDir, horizon) {
+  const h = Math.min(5, Math.max(1, Math.round(Number(horizon) || 1)))
+  const resolvedDir = path.resolve(baseDir)
+  const key = `${resolvedDir}:${h}`
+  if (v3SessionCache.has(key)) return v3SessionCache.get(key)
+
+  const onnxDir = existsSync(path.join(resolvedDir, 'onnx', `predictor-v3-${h}d.onnx`))
+    ? path.join(resolvedDir, 'onnx')
+    : resolvedDir
+  const reportPath = path.join(resolvedDir, `report-v3-${h}d.json`)
+  const fixturePath = path.join(onnxDir, `fixture-v3-${h}d.json`)
+  const clsPath = path.join(onnxDir, `predictor-v3-${h}d.onnx`)
+  const q10Path = path.join(onnxDir, `quantile-v3-${h}d-q10.onnx`)
+  const q50Path = path.join(onnxDir, `quantile-v3-${h}d-q50.onnx`)
+  const q90Path = path.join(onnxDir, `quantile-v3-${h}d-q90.onnx`)
+
+  if (!existsSync(clsPath) || !existsSync(q10Path) || !existsSync(q50Path) || !existsSync(q90Path)) {
+    v3SessionCache.set(key, null)
+    return null
+  }
+
+  let meta = null
+  if (existsSync(reportPath)) meta = JSON.parse(readFileSync(reportPath, 'utf8'))
+  else if (existsSync(fixturePath)) meta = JSON.parse(readFileSync(fixturePath, 'utf8'))
+  if (!meta || !Array.isArray(meta.feature_columns)) {
+    v3SessionCache.set(key, null)
+    return null
+  }
+
+  try {
+    const { InferenceSession } = await getOrt()
+    const [clsSess, q10Sess, q50Sess, q90Sess] = await Promise.all([
+      InferenceSession.create(clsPath),
+      InferenceSession.create(q10Path),
+      InferenceSession.create(q50Path),
+      InferenceSession.create(q90Path)
+    ])
+    const bundle = {
+      clsSess,
+      q10Sess,
+      q50Sess,
+      q90Sess,
+      featureColumns: meta.feature_columns,
+      temperature: Number(meta.temperature) || 1.0,
+      conformalQ: Number(meta.conformal_q) || 0.0,
+      winner: meta.winner || 'xgb_reg',
+      releaseId: path.basename(resolvedDir)
+    }
+    v3SessionCache.set(key, bundle)
+    return bundle
+  } catch {
+    v3SessionCache.set(key, null)
+    return null
+  }
+}
+
+async function runSingleRegressor(sess, tensor) {
+  const res = await sess.run({ [sess.inputNames[0]]: tensor })
+  const out = res[sess.outputNames[0]]
+  return Number(out?.data?.[0])
+}
+
+async function runClassifier(sess, tensor) {
+  const res = await sess.run({ [sess.inputNames[0]]: tensor })
+  const probName = sess.outputNames.find((n) => /prob/i.test(n)) || sess.outputNames[sess.outputNames.length - 1]
+  const raw = res[probName]
+  const data = raw?.data ? Array.from(raw.data).slice(0, CLASS_ORDER.length) : null
+  if (!data || data.length !== CLASS_ORDER.length) return null
+  const sum = data.reduce((a, b) => a + b, 0)
+  if (!Number.isFinite(sum) || sum < 0.9 || sum > 1.1) return null
+  return data
+}
 
 const byTs = (candles) =>
   [...(candles || [])]
@@ -163,4 +251,78 @@ export async function warmV3ContextCache(symbols = ['SPY', 'QQQ', 'XLK', 'XLF', 
     results[sym] = data?.length || 0
   }
   return results
+}
+
+/**
+ * Score a symbol with a V3 calibrated classifier + split-conformal quantile bundle.
+ * Reads ONLY warm-cached peer/SPY HistoryModel docs (`loadV3Inputs`).
+ * Returns null cleanly when artifacts or warm context cache are unavailable.
+ */
+export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releaseId = null } = {}) {
+  const dir = modelDir || process.env.ML_V3_MODEL_DIR || process.env.ML_SHADOW_DIR
+  if (!dir) return null
+  const bundle = await loadV3HorizonBundle(dir, horizon)
+  if (!bundle) return null
+  const inputRow = await loadV3Inputs(symbol, bundle.featureColumns)
+  if (!inputRow) return null
+
+  try {
+    const { Tensor } = await getOrt()
+    const tensor = new Tensor('float32', inputRow.vector, [1, inputRow.vector.length])
+    const [rawProbs, q10, q50, q90] = await Promise.all([
+      runClassifier(bundle.clsSess, tensor),
+      runSingleRegressor(bundle.q10Sess, tensor),
+      runSingleRegressor(bundle.q50Sess, tensor),
+      runSingleRegressor(bundle.q90Sess, tensor)
+    ])
+    if (!rawProbs || ![q10, q50, q90].every(Number.isFinite)) return null
+
+    const calibratedProbs = applyTemperatureToProbs(rawProbs, bundle.temperature)
+    let argmax = 0
+    for (let i = 1; i < calibratedProbs.length; i += 1) {
+      if (calibratedProbs[i] > calibratedProbs[argmax]) argmax = i
+    }
+    const direction = CLASS_ORDER[argmax] || 'NEUTRAL'
+    const confidence = Number(calibratedProbs[argmax]) || 0
+    const sortedQ = [q10, q50, q90].sort((a, b) => a - b)
+    const band = quantilesToPriceBand({
+      lastClose: inputRow.lastClose,
+      vol20: inputRow.vol20,
+      horizon,
+      q10: sortedQ[0],
+      q50: sortedQ[1],
+      q90: sortedQ[2],
+      conformalQ: bundle.conformalQ
+    })
+    return {
+      direction,
+      confidence,
+      calibratedProbs: {
+        DOWN: Number(calibratedProbs[0].toFixed(4)),
+        NEUTRAL: Number(calibratedProbs[1].toFixed(4)),
+        UP: Number(calibratedProbs[2].toFixed(4))
+      },
+      temperature: bundle.temperature,
+      conformalQ: bundle.conformalQ,
+      predictedQuantiles: {
+        q10: Number(sortedQ[0].toFixed(4)),
+        q50: Number(sortedQ[1].toFixed(4)),
+        q90: Number(sortedQ[2].toFixed(4))
+      },
+      predictedPrice: band.predictedPrice,
+      predictedRange: band.predictedRange,
+      expectedChangePct: band.expectedChangePct,
+      currentPrice: inputRow.lastClose,
+      asOf: inputRow.asOf,
+      model: `${bundle.winner}-v3-${horizon}d`,
+      horizon,
+      trained: true,
+      calibrated: true,
+      provenance: 'experimental',
+      releaseId: releaseId || bundle.releaseId,
+      featureSchema: 'features-v3.0'
+    }
+  } catch {
+    return null
+  }
 }

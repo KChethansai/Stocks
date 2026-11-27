@@ -1,0 +1,5 @@
+{
+  "release_id": "canonical-20261009-01",
+  "shadow_release_id": null,
+  "notes": "Pinned to canonical-20261009-01. V3 experimental gate did not pass all 5 horizons (promote_eligible=false); shadow mode opt-in via ML_SHADOW_DIR."
+}

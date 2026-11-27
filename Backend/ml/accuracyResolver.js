@@ -1,6 +1,7 @@
 import cron from 'node-cron'
 import { predictionLogModel } from '../models/PredictionLogModel.js'
 import { ensureHistory } from './history.js'
+import { computeExpectedCalibrationError } from './accuracyStats.js'
 
 const deadband = 0.001
 const directionFor = (change) => change > deadband ? 'UP' : change < -deadband ? 'DOWN' : 'NEUTRAL'
@@ -144,8 +145,46 @@ export async function resolvePredictionAccuracy(options = {}) {
   return { resolved, correct, unresolvable, notYetDue, awaitingData, byModel, wouldResolve, dryRun }
 }
 
+/**
+ * Pure rolling-window drift monitor over resolved prediction logs.
+ * Flags drift when >=20 trailing logs exist and rolling accuracy drops >8pp below
+ * baseline (default 0.50) OR expected calibration error exceeds 0.08.
+ */
+export function computeDriftStatus(resolvedLogs = [], baselineAccuracy = 0.5, windowSize = 50) {
+  const sample = (resolvedLogs || [])
+    .filter((l) => l && l.shadow !== true && l.wasCorrect != null)
+    .slice(0, windowSize)
+  if (sample.length < 20) {
+    return {
+      drifted: false,
+      window: sample.length,
+      rollingAccuracy: null,
+      baselineAccuracy,
+      ece: null,
+      reason: 'insufficient-resolved-logs'
+    }
+  }
+  const correct = sample.filter((l) => l.wasCorrect === true).length
+  const rollingAccuracy = Number((correct / sample.length).toFixed(4))
+  const ece = computeExpectedCalibrationError(sample)
+  const accDrop = baselineAccuracy - rollingAccuracy > 0.08
+  const calDrift = Number.isFinite(ece) && ece > 0.08
+  return {
+    drifted: accDrop || calDrift,
+    window: sample.length,
+    rollingAccuracy,
+    baselineAccuracy,
+    ece,
+    reason: accDrop ? 'rolling-accuracy-collapse' : calDrift ? 'ece-drift-exceeded' : 'healthy'
+  }
+}
+
 export function startAccuracyResolver() {
-  const schedule = process.env.ACCURACY_RESOLVE_CRON || '30 21 * * 1-5'
+  const schedule = process.env.ACCURACY_RESOLVE_CRON || '30 16 * * 1-5'
   if (!cron.validate(schedule)) return null
-  return cron.schedule(schedule, () => resolvePredictionAccuracy().catch((e) => console.error('[Accuracy] cron:', e.message)))
+  return cron.schedule(
+    schedule,
+    () => resolvePredictionAccuracy().catch((e) => console.error('[Accuracy] cron:', e.message)),
+    { timezone: 'America/New_York' }
+  )
 }
