@@ -11,7 +11,8 @@ import {
   User,
   LogOut,
   X,
-  Wallet
+  Wallet,
+  Sparkles
 } from 'lucide-react'
 import Logo3D from '../Logo3D'
 import { useAuth } from '../../store/authStore'
@@ -30,7 +31,7 @@ const NAV_ITEMS = [
   { label: 'Profile', path: '/profile', icon: User }
 ]
 
-export function MobileDrawer({ isOpen, onClose }) {
+export function MobileDrawer({ isOpen, onClose, onOpenChat }) {
   const { currentUser, logout } = useAuth()
   const navigate = useNavigate()
 
@@ -82,6 +83,17 @@ export function MobileDrawer({ isOpen, onClose }) {
 
         {/* Links */}
         <div className="flex-1 overflow-y-auto space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onOpenChat?.()
+            }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium text-[var(--ivory)] border border-[var(--brass)]/30 bg-[rgba(201,169,110,0.08)] hover:bg-[rgba(201,169,110,0.14)] transition mb-2"
+          >
+            <Sparkles className="w-4 h-4 shrink-0 text-[var(--brass)]" strokeWidth={1.75} />
+            <span>Ask Copilot</span>
+          </button>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             return (
