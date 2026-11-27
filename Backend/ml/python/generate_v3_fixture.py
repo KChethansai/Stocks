@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .features_v3 import V3_COLUMNS, _aligned, compute_v3_row
+from .calibrate import apply_logit_calibration
 
 
 def _mk_series(n: int = 65, seed: int = 7):
@@ -71,8 +72,22 @@ def main() -> None:
         ),
     }
 
+    probe_probs = [0.22, 0.04, 0.74]
+    probe_T = 1.27
+    probe_bias = [-0.08, -0.05, 0.13]
+    probe_expected = [float(x) for x in apply_logit_calibration(np.array([probe_probs]), probe_T, probe_bias)[0]]
+
     out = Path(__file__).with_name("fixtures") / "v3_parity.json"
-    out.write_text(json.dumps({"columns": V3_COLUMNS, "cases": fx}, indent=2))
+    out.write_text(json.dumps({
+        "columns": V3_COLUMNS,
+        "cases": fx,
+        "logit_calibration_probe": {
+            "probs": probe_probs,
+            "temperature": probe_T,
+            "logit_bias": probe_bias,
+            "expected": probe_expected,
+        },
+    }, indent=2))
     print(f"wrote {out} ({len(V3_COLUMNS)} columns)")
 
 

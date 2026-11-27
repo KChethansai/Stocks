@@ -1,6 +1,6 @@
 import { computeFeatures, loadFeatures, DEFAULT_LOOKBACK, MIN_CANDLES } from './features.js'
 import { scoreWithTrained } from './trainedPredictor.js'
-import { scoreWithV3 } from './trainedPredictorV3.js'
+import { scoreWithV3, computeSignalStrength } from './trainedPredictorV3.js'
 import { activeReleaseId, FEATURE_SCHEMA } from './modelRelease.js'
 
 /**
@@ -307,6 +307,10 @@ export function scoreFeatures(features, options = {}) {
     releaseId: activeReleaseId(),
     featureSchema: FEATURE_SCHEMA,
     confidenceNote: 'Heuristic agreement score, not a calibrated success rate.',
+    signalStrength: {
+      margin: Number(Math.abs(composite).toFixed(4)),
+      tier: Math.abs(composite) >= 0.35 ? 'ACTIONABLE' : Math.abs(composite) >= 0.15 ? 'WEAK' : 'ABSTAIN'
+    },
     explainability: {
       summary,
       factors,

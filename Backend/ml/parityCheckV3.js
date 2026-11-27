@@ -10,6 +10,8 @@ import { computeV3Row, V3_COLUMNS, V3_MIN_CANDLES } from './featuresV3.js'
 import {
   assembleV3Row,
   applyTemperatureToProbs,
+  applyLogitCalibration,
+  computeSignalStrength,
   quantilesToPriceBand
 } from './trainedPredictorV3.js'
 
@@ -86,7 +88,23 @@ assert.equal(V3_MIN_CANDLES, 65)
   })
   assert.ok(band.predictedRange.low <= band.predictedPrice)
   assert.ok(band.predictedPrice <= band.predictedRange.high)
-  console.log('  ok  temperature scaling + quantile monotonicity')
+
+  // Logit calibration fixture parity vs Python apply_logit_calibration
+  if (fixture.logit_calibration_probe) {
+    const lp = fixture.logit_calibration_probe
+    const got = applyLogitCalibration(lp.probs, lp.temperature, lp.logit_bias)
+    for (let i = 0; i < got.length; i += 1) {
+      assert.ok(
+        Math.abs(got[i] - lp.expected[i]) < 1e-9,
+        `logit_calibration_probe[${i}]: js=${got[i]} py=${lp.expected[i]}`
+      )
+    }
+  }
+  const sStrong = computeSignalStrength([0.1, 0.1, 0.8])
+  assert.equal(sStrong.tier, 'ACTIONABLE')
+  const sAbstain = computeSignalStrength([0.45, 0.08, 0.47])
+  assert.equal(sAbstain.tier, 'ABSTAIN')
+  console.log('  ok  temperature + logit-bias calibration + quantile monotonicity')
 }
 
 console.log('\nV3 JS<->Python parity: all checks passed\n')

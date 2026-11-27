@@ -70,6 +70,9 @@ async function loadV3HorizonBundle(baseDir, horizon) {
       q90Sess,
       featureColumns: meta.feature_columns,
       temperature: Number(meta.temperature) || 1.0,
+      logitBias: Array.isArray(meta.logit_bias) && meta.logit_bias.length === 3
+        ? meta.logit_bias.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+        : [0, 0, 0],
       conformalQ: Number(meta.conformal_q) || 0.0,
       winner: meta.winner || 'xgb_reg',
       releaseId: path.basename(resolvedDir)
@@ -183,18 +186,42 @@ export function assembleV3Row(candles, spyCandles, peerCandles, featureColumns =
 }
 
 /**
- * Pure temperature-scaled softmax over 3-class probabilities/logits.
- * Mirrors Python `calibrate.py:apply_temperature_probs` identically.
+ * Pure temperature + zero-sum logit-bias softmax calibration over [DOWN, NEUTRAL, UP].
+ * Mirrors Python `calibrate.py:apply_logit_calibration` identically.
  */
-export function applyTemperatureToProbs(probs, temperature = 1.0) {
+export function applyLogitCalibration(probs, temperature = 1.0, logitBias = [0, 0, 0]) {
   const T = Number.isFinite(temperature) && temperature > 0 ? temperature : 1.0
-  if (Math.abs(T - 1.0) < 1e-9) return probs
-  const eps = 1e-12
-  const scaled = probs.map((p) => Math.log(Math.max(eps, Number(p))) / T)
+  const bias = Array.isArray(logitBias) ? logitBias : [0, 0, 0]
+  const eps = 1e-7
+  const scaled = probs.map((p, i) => {
+    const clipped = Math.min(1 - eps, Math.max(eps, Number(p)))
+    return Math.log(clipped) / T + (Number(bias[i]) || 0)
+  })
   const maxLogit = Math.max(...scaled)
   const exps = scaled.map((z) => Math.exp(z - maxLogit))
   const sum = exps.reduce((a, b) => a + b, 0)
   return exps.map((e) => e / sum)
+}
+
+/**
+ * Pure temperature-scaled softmax over 3-class probabilities/logits.
+ */
+export function applyTemperatureToProbs(probs, temperature = 1.0) {
+  return applyLogitCalibration(probs, temperature, [0, 0, 0])
+}
+
+/**
+ * Derive directional conviction margin |P(UP) - P(DOWN)| and abstain tier.
+ */
+export function computeSignalStrength(probs) {
+  const pDown = Array.isArray(probs) ? Number(probs[0]) : Number(probs?.DOWN)
+  const pUp = Array.isArray(probs) ? Number(probs[2]) : Number(probs?.UP)
+  if (!Number.isFinite(pUp) || !Number.isFinite(pDown)) {
+    return { margin: 0, tier: 'ABSTAIN' }
+  }
+  const margin = Number(Math.abs(pUp - pDown).toFixed(4))
+  const tier = margin >= 0.10 ? 'ACTIONABLE' : margin >= 0.05 ? 'WEAK' : 'ABSTAIN'
+  return { margin, tier }
 }
 
 /**
@@ -277,7 +304,8 @@ export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releas
     ])
     if (!rawProbs || ![q10, q50, q90].every(Number.isFinite)) return null
 
-    const calibratedProbs = applyTemperatureToProbs(rawProbs, bundle.temperature)
+    const calibratedProbs = applyLogitCalibration(rawProbs, bundle.temperature, bundle.logitBias)
+    const signalStrength = computeSignalStrength(calibratedProbs)
     let argmax = 0
     for (let i = 1; i < calibratedProbs.length; i += 1) {
       if (calibratedProbs[i] > calibratedProbs[argmax]) argmax = i
@@ -302,7 +330,9 @@ export async function scoreWithV3(symbol, { horizon = 1, modelDir = null, releas
         NEUTRAL: Number(calibratedProbs[1].toFixed(4)),
         UP: Number(calibratedProbs[2].toFixed(4))
       },
+      signalStrength,
       temperature: bundle.temperature,
+      logitBias: bundle.logitBias,
       conformalQ: bundle.conformalQ,
       predictedQuantiles: {
         q10: Number(sortedQ[0].toFixed(4)),

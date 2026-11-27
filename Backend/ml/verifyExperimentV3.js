@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyTemperatureToProbs, quantilesToPriceBand } from './trainedPredictorV3.js'
+import { applyLogitCalibration, quantilesToPriceBand, computeSignalStrength } from './trainedPredictorV3.js'
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const expRoot = path.join(dir, 'experiments')
@@ -37,14 +37,16 @@ for (const h of [1, 2, 3, 4, 5]) {
   assert.equal(rawProbs.length, 3)
 
   for (let i = 0; i < 3; i += 1) {
-    assert.ok(Math.abs(rawProbs[i] - fx.raw_probs[i]) < 1e-4, `h=${h} raw_prob[${i}] drift`)
+    assert.ok(Math.abs(rawProbs[i] - fx.raw_probs[i]) < 1e-5, `h=${h} raw_prob[${i}] drift`)
   }
-  const calProbs = applyTemperatureToProbs(rawProbs, fx.temperature)
+  const calProbs = applyLogitCalibration(rawProbs, fx.temperature, fx.logit_bias || [0, 0, 0])
   for (let i = 0; i < 3; i += 1) {
-    assert.ok(Math.abs(calProbs[i] - fx.calibrated_probs[i]) < 1e-4, `h=${h} cal_prob[${i}] drift`)
+    assert.ok(Math.abs(calProbs[i] - fx.calibrated_probs[i]) < 1e-5, `h=${h} cal_prob[${i}] drift`)
   }
   const gotDir = labels[calProbs.indexOf(Math.max(...calProbs))]
   assert.equal(gotDir, fx.expected_direction, `h=${h} direction mismatch`)
+  const sig = computeSignalStrength(calProbs)
+  assert.ok(['ACTIONABLE', 'WEAK', 'ABSTAIN'].includes(sig.tier))
 
   // 2. Quantile ONNX parity + conformal price band
   const qVals = []

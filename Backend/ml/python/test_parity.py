@@ -185,7 +185,9 @@ def main():
     print("  ok  v2 fixture self-consistent")
     test_v3_fixture_self_consistent()
     print("  ok  v3 fixture + loo sector parity")
-    print("\n9 parity checks passed")
+    test_v3_logit_calibration_parity()
+    print("  ok  v3 logit calibration + bounds")
+    print("\n10 parity checks passed")
 
 
 def test_v3_fixture_self_consistent():
@@ -222,6 +224,32 @@ def test_v3_fixture_self_consistent():
             )
         for col, want in kase["expected"].items():
             _assert_close(got[col], want, 1e-12, f"v3.{name}.{col}")
+
+
+def test_v3_logit_calibration_parity():
+    import json
+    from pathlib import Path
+    from .calibrate import apply_logit_calibration, fit_logit_calibration
+
+    # Fit on synthetic dates: older 65% favors class 0, recent 35% favors class 2
+    rng = np.random.default_rng(7)
+    n_days = 100
+    dates = np.repeat(np.arange(n_days), 10)
+    probs = rng.dirichlet([1.0, 0.3, 1.0], size=len(dates))
+    y = np.where(dates < 65, 0, 2)
+    T, b = fit_logit_calibration(probs, y, oof_dates=dates, recent_fraction=0.35, reg_lambda=1e-3)
+    assert 0.5 <= T <= 3.0, f"T out of bounds: {T}"
+    assert max(abs(x) for x in b) <= 0.5 + 1e-12, f"bias inf norm exceeded: {b}"
+    assert abs(sum(b)) < 1e-9, f"bias not zero-sum: {b}"
+    # Recent window shift should push bias toward UP (index 2) vs DOWN (index 0)
+    assert b[2] > b[0], f"expected recent-window bias[2] > bias[0], got {b}"
+
+    fx = json.loads(Path(__file__).with_name("fixtures").joinpath("v3_parity.json").read_text())
+    probe = fx.get("logit_calibration_probe")
+    assert probe, "missing logit_calibration_probe in v3_parity.json"
+    cal = apply_logit_calibration(np.array([probe["probs"]]), probe["temperature"], probe["logit_bias"])[0]
+    for i in range(3):
+        _assert_close(cal[i], probe["expected"][i], 1e-9, f"logit_probe[{i}]")
 
 
 if __name__ == "__main__":
