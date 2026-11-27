@@ -43,6 +43,7 @@ export const env = {
   llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1',
   llmApiKey: process.env.LLM_API_KEY || '',
   llmModel: process.env.LLM_MODEL || 'deepseek-chat',
+  llmThinkingLevel: process.env.LLM_THINKING_LEVEL || 'low',
   chatDailyMaxTurns: Number(process.env.CHAT_DAILY_MAX_TURNS) || 40,
 }
 

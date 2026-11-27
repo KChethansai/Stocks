@@ -8,6 +8,7 @@ import { predictionLogModel } from '../models/PredictionLogModel.js'
 import { predict } from '../ml/predictor.js'
 import { summarizeAccuracyLogs } from '../ml/accuracyStats.js'
 import { computeDriftStatus } from '../ml/accuracyResolver.js'
+import { activeReleaseId, activeAlphaVerified, activeFeatureSchema } from '../ml/modelRelease.js'
 import { fetchGeneralMarketNews, fetchStockNews } from './newsService.js'
 
 const VALID_SYMBOL_RE = /^[A-Z.]{1,10}$/
@@ -259,27 +260,38 @@ export async function executeChatTool(name, args = {}, { userId, deps = defaultD
       if (!pred?.ok) {
         return { ok: false, error: pred?.message || `Forecast unavailable for ${symbol}` }
       }
+      const alphaVerified = pred.alphaVerified === true
+      const releaseId = pred.releaseId || activeReleaseId()
+      const bandLabel = pred.predictedRange?.low != null && pred.predictedRange?.high != null
+        ? ` [$${Number(pred.predictedRange.low).toFixed(2)}–$${Number(pred.predictedRange.high).toFixed(2)}]`
+        : ''
       return {
         ok: true,
         tool: 'get_ml_forecast',
         data: {
           symbol,
           horizonDays: horizon,
+          releaseId,
+          alphaVerified,
+          calibrated: !!pred.calibrated,
+          calibratedProbs: pred.calibratedProbs || null,
+          signalStrength: pred.signalStrength || null,
           direction: pred.direction,
           confidencePct: pred.confidencePct,
           currentPrice: pred.currentPrice,
           predictedPrice: pred.predictedPrice,
           predictedRange: pred.predictedRange,
+          priceProjection: pred.priceProjection || null,
           expectedChangePct: pred.expectedChangePct,
           model: pred.model,
           provenance: pred.provenance || (pred.trained ? 'trained-onnx' : 'heuristic'),
-          confidenceNote: pred.confidenceNote || 'Diagnostic signal; not investment advice.'
+          confidenceNote: pred.confidenceNote || 'Calibrated uncertainty output for paper-trading education; not investment advice.'
         },
         citation: {
           type: 'forecast',
           symbol,
-          label: `${symbol} ${horizon}d ML forecast (${pred.direction})`,
-          provenance: pred.provenance || 'heuristic',
+          label: `${symbol} ${horizon}d ${pred.direction}${bandLabel}`,
+          provenance: `${releaseId} · ${alphaVerified ? 'alphaVerified' : 'alphaVerified=false'}`,
           asOf: pred.asOf ? new Date(pred.asOf).toISOString() : undefined
         }
       }
@@ -294,11 +306,17 @@ export async function executeChatTool(name, args = {}, { userId, deps = defaultD
       const logs = await d.predictionLogModel.find(query).sort({ resolvedAt: -1 }).limit(300).lean()
       const summary = summarizeAccuracyLogs(logs)
       const drift = computeDriftStatus(logs)
+      const releaseId = activeReleaseId()
+      const alphaVerified = activeAlphaVerified()
+      const featureSchema = activeFeatureSchema()
       return {
         ok: true,
         tool: 'get_model_accuracy',
         data: {
           symbol: symbol || 'ALL',
+          releaseId,
+          alphaVerified,
+          featureSchema,
           insufficientData: summary.insufficientData,
           total: summary.total,
           correct: summary.correct,
@@ -308,7 +326,12 @@ export async function executeChatTool(name, args = {}, { userId, deps = defaultD
           byHorizon: summary.byHorizon,
           byProvenance: summary.byProvenance
         },
-        citation: { type: 'accuracy', symbol: symbol || undefined, label: `Accuracy telemetry (${summary.total} resolved)` }
+        citation: {
+          type: 'accuracy',
+          symbol: symbol || undefined,
+          label: `Accuracy telemetry (${summary.total} resolved)`,
+          provenance: `${releaseId} · ${alphaVerified ? 'alphaVerified' : 'alphaVerified=false'}`
+        }
       }
     }
 

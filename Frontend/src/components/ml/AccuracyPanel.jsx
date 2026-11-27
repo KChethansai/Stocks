@@ -49,9 +49,17 @@ function BreakdownSection({ title, entries, prefix = '' }) {
 
 export default function AccuracyPanel() {
   const [data, setData] = useState(null)
+  const [modelStatus, setModelStatus] = useState(null)
   const [error, setError] = useState('')
   const [horizon, setHorizon] = useState('')
   const [provenance, setProvenance] = useState('')
+
+  useEffect(() => {
+    axios
+      .get(`${API}/ml-api/model-status`)
+      .then((r) => setModelStatus(r.data))
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams()
@@ -66,6 +74,13 @@ export default function AccuracyPanel() {
       })
       .catch(() => setError('Accuracy data is unavailable right now.'))
   }, [horizon, provenance])
+
+  const trustBadge = modelStatus ? (
+    <span className="inline-flex items-center gap-2 rounded-lg border border-[var(--brass)]/35 bg-[rgba(201,169,110,0.12)] px-2.5 py-1 font-mono text-[11px] text-[var(--ivory)]">
+      <span>{modelStatus.alphaVerified ? 'Calibration & Alpha Verified' : 'Calibration Verified · Auto-Trade Guarded'}</span>
+      {modelStatus.releaseId && <span className="text-[var(--stone)]">· {modelStatus.releaseId}</span>}
+    </span>
+  ) : null
 
   const filterBar = (
     <div className="flex flex-wrap items-center gap-3">
@@ -122,9 +137,14 @@ export default function AccuracyPanel() {
     return (
       <div className="mx-auto w-full max-w-7xl animate-fade-in space-y-8 px-4 py-6 sm:px-6 lg:px-8">
         <Reveal className="pb-2">
-          <p className="mf-eyebrow mb-3">Model trust</p>
-          <h1 className="mf-h1">Prediction Accuracy</h1>
-          <p className="mt-1 text-xs text-[var(--stone)] sm:text-sm">Verified hit rates, calibration ECE, and horizon breakdowns.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="mf-eyebrow mb-3">Model trust</p>
+              <h1 className="mf-h1">Prediction Accuracy</h1>
+              <p className="mt-1 text-xs text-[var(--stone)] sm:text-sm">Verified hit rates, calibration ECE, and horizon breakdowns.</p>
+            </div>
+            {trustBadge}
+          </div>
         </Reveal>
         {filterBar}
         <Reveal delay={0.05}>
@@ -143,9 +163,14 @@ export default function AccuracyPanel() {
   return (
     <div className="mx-auto w-full max-w-7xl animate-fade-in space-y-8 px-4 py-6 sm:px-6 lg:px-8">
       <Reveal className="pb-2">
-        <p className="mf-eyebrow mb-3">Model trust</p>
-        <h1 className="mf-h1">Prediction Accuracy</h1>
-        <p className="mt-1 text-xs text-[var(--stone)] sm:text-sm">Verified hit rates across confidence buckets, horizons, and releases.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="mf-eyebrow mb-3">Model trust</p>
+            <h1 className="mf-h1">Prediction Accuracy</h1>
+            <p className="mt-1 text-xs text-[var(--stone)] sm:text-sm">Verified hit rates across confidence buckets, horizons, and releases.</p>
+          </div>
+          {trustBadge}
+        </div>
       </Reveal>
       {filterBar}
       {data.drift?.drifted && (

@@ -75,10 +75,12 @@ test('executeChatTool sanitizes untrusted news and never executes trades', async
   })
 })
 
-test('llmClient disables deepseek thinking mode and trips circuit after 3 errors', async () => {
+test('llmClient supports gemini-4-hydrogen thinkingConfig and disables deepseek thinking mode', async () => {
   resetLlmCircuit()
+  const prevProvider = process.env.LLM_PROVIDER
   const prevKey = process.env.LLM_API_KEY
   const prevModel = process.env.LLM_MODEL
+  const prevThink = process.env.LLM_THINKING_LEVEL
   try {
     delete process.env.LLM_API_KEY
     const noKey = await invokeLlm({ messages: [{ role: 'user', content: 'hi' }] })
@@ -86,6 +88,38 @@ test('llmClient disables deepseek thinking mode and trips circuit after 3 errors
     assert.equal(noKey.fallbackReason, 'no-api-key')
 
     process.env.LLM_API_KEY = 'test-key'
+    process.env.LLM_PROVIDER = 'gemini'
+    process.env.LLM_MODEL = 'gemini-4-hydrogen'
+    process.env.LLM_THINKING_LEVEL = 'low'
+    let gemBody = null
+    let gemHeaders = null
+    const gemRes = await invokeLlm({
+      messages: [{ role: 'user', content: 'AAPL?' }],
+      fetchImpl: async (_url, init) => {
+        gemBody = JSON.parse(init.body)
+        gemHeaders = init.headers
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: 'grounded' }] } }] }),
+          { status: 200 }
+        )
+      }
+    })
+    assert.equal(gemRes.ok, true)
+    assert.equal(gemHeaders['x-goog-api-key'], 'test-key')
+    assert.deepEqual(gemBody.generationConfig.thinkingConfig, { thinkingLevel: 'low' })
+
+    // Legacy Gemini model omits thinkingConfig
+    process.env.LLM_MODEL = 'gemini-1.5-flash'
+    await invokeLlm({
+      messages: [{ role: 'user', content: 'AAPL?' }],
+      fetchImpl: async (_url, init) => {
+        gemBody = JSON.parse(init.body)
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 })
+      }
+    })
+    assert.equal(gemBody.generationConfig.thinkingConfig, undefined)
+
+    process.env.LLM_PROVIDER = 'openai-compatible'
     process.env.LLM_MODEL = 'deepseek-flash'
     let capturedBody = null
     const okRes = await invokeLlm({
@@ -106,10 +140,14 @@ test('llmClient disables deepseek thinking mode and trips circuit after 3 errors
     assert.equal(blocked.ok, false)
     assert.equal(blocked.fallbackReason, 'circuit-open')
   } finally {
+    if (prevProvider === undefined) delete process.env.LLM_PROVIDER
+    else process.env.LLM_PROVIDER = prevProvider
     if (prevKey === undefined) delete process.env.LLM_API_KEY
     else process.env.LLM_API_KEY = prevKey
     if (prevModel === undefined) delete process.env.LLM_MODEL
     else process.env.LLM_MODEL = prevModel
+    if (prevThink === undefined) delete process.env.LLM_THINKING_LEVEL
+    else process.env.LLM_THINKING_LEVEL = prevThink
     resetLlmCircuit()
   }
 })
@@ -164,13 +202,32 @@ test('runChatTurn persists grounded deterministic turn, enforces IDOR and 30-mes
   const r1 = await runChatTurn({
     userId: 'user1',
     message: 'Check NVDA forecast and buy 2 shares ticket',
-    deps
+    deps: {
+      ...deps,
+      predict: async () => ({
+        ok: true,
+        releaseId: 'v3-calibrated-20261127-01',
+        alphaVerified: false,
+        calibrated: true,
+        calibratedProbs: { DOWN: 0.22, NEUTRAL: 0.04, UP: 0.74 },
+        signalStrength: { margin: 0.52, tier: 'ACTIONABLE' },
+        direction: 'UP',
+        confidencePct: 74.0,
+        predictedPrice: 142.3,
+        predictedRange: { low: 138.1, high: 146.5 },
+        model: 'lgbm_reg-v3.1-2d',
+        provenance: 'trained-onnx'
+      })
+    }
   })
   assert.equal(r1.ok, true)
   assert.equal(r1.message.degraded, true)
   assert.equal(r1.message.action.type, 'OPEN_TRADE_TICKET')
   assert.equal(r1.message.action.symbol, 'NVDA')
   assert.equal(r1.message.action.quantity, 2)
+  assert.match(r1.message.content, /v3-calibrated-20261127-01/)
+  assert.match(r1.message.content, /alphaVerified=false/)
+  assert.match(r1.message.content, /138\.1–\$?146\.5/)
   assert.ok(r1.message.citations.length >= 2)
 
   // IDOR check: different user cannot access user1's session

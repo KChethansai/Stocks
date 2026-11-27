@@ -17,15 +17,19 @@ export function resetLlmCircuit() {
   circuit.openUntil = 0
 }
 
+const VALID_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high'])
+
 export function getLlmConfig() {
   const provider = String(process.env.LLM_PROVIDER || 'openai-compatible').toLowerCase().trim()
   const apiKey = String(process.env.LLM_API_KEY || '').trim()
   const baseUrl = String(process.env.LLM_BASE_URL || (provider === 'gemini'
     ? 'https://generativelanguage.googleapis.com/v1beta'
     : 'https://api.deepseek.com/v1')).replace(/\/+$/, '')
-  const model = String(process.env.LLM_MODEL || (provider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat')).trim()
+  const model = String(process.env.LLM_MODEL || (provider === 'gemini' ? 'gemini-4-hydrogen' : 'deepseek-chat')).trim()
+  const rawThinking = String(process.env.LLM_THINKING_LEVEL || 'low').toLowerCase().trim()
+  const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'low'
   const timeoutMs = Math.min(25_000, Math.max(2000, Number(process.env.LLM_TIMEOUT_MS) || 12_000))
-  return { provider, apiKey, baseUrl, model, timeoutMs }
+  return { provider, apiKey, baseUrl, model, thinkingLevel, timeoutMs }
 }
 
 function recordFailure() {
@@ -92,11 +96,17 @@ async function callGemini({ cfg, messages, tools, fetchImpl }) {
       parts: [{ text: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }]
     }))
 
+  const generationConfig = { temperature: 0.2, maxOutputTokens: 900 }
+  // Include thinkingConfig on Gemini 2.5+ / 3+ / gemini-4-hydrogen models; omit on legacy models
+  if (/hydrogen|gemini-[234]\./i.test(cfg.model) && !/gemini-2\.0|gemini-1\./i.test(cfg.model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: cfg.thinkingLevel }
+  }
+
   const body = {
     systemInstruction: systemMsg ? { parts: [{ text: systemMsg }] } : undefined,
     contents,
     tools: [{ functionDeclarations: tools }],
-    generationConfig: { temperature: 0.2, maxOutputTokens: 900 }
+    generationConfig
   }
   const res = await fetchImpl(`${cfg.baseUrl}/models/${encodeURIComponent(cfg.model)}:generateContent`, {
     method: 'POST',
