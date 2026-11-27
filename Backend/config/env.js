@@ -39,6 +39,11 @@ export const env = {
   // Test-only escape hatch for the isolated audit backend. Production default
   // is 20; the override is env-only and never committed to a production .env.
   authRateLimitMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
+  llmProvider: process.env.LLM_PROVIDER || 'openai-compatible',
+  llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.deepseek.com/v1',
+  llmApiKey: process.env.LLM_API_KEY || '',
+  llmModel: process.env.LLM_MODEL || 'deepseek-chat',
+  chatDailyMaxTurns: Number(process.env.CHAT_DAILY_MAX_TURNS) || 40,
 }
 
 export const isProduction = env.nodeEnv === 'production'
