@@ -183,7 +183,45 @@ def main():
     print("  ok  v2 hand values + groups/sectors")
     test_v2_fixture_self_consistent()
     print("  ok  v2 fixture self-consistent")
-    print("\n8 parity checks passed")
+    test_v3_fixture_self_consistent()
+    print("  ok  v3 fixture + loo sector parity")
+    print("\n9 parity checks passed")
+
+
+def test_v3_fixture_self_consistent():
+    import json
+    from pathlib import Path
+    import pandas as pd
+    from .data import APP_TICKERS
+    from .features_v3 import V3_COLUMNS, V3_SECTOR_OF, _aligned, compute_v3_row
+
+    assert set(V3_SECTOR_OF) == set(APP_TICKERS), "every app ticker needs a V3 sector"
+    fx = json.loads(Path(__file__).with_name("fixtures").joinpath("v3_parity.json").read_text())
+    assert fx["columns"] == V3_COLUMNS
+    for name, kase in fx["cases"].items():
+        if "inputs" in kase:
+            inp = kase["inputs"]
+            got = compute_v3_row(
+                np.array(inp["o"]), np.array(inp["h"]), np.array(inp["l"]),
+                np.array(inp["c"]), np.array(inp["v"]), np.array(inp["spy"]),
+                np.array(inp["peers"]), inp["ts_utc_ms"],
+            )
+        else:
+            idx = pd.DatetimeIndex(pd.to_datetime(kase["candles"]["t"]))
+            spy = pd.Series(np.asarray(kase["spy_gappy"]["c"], dtype=float), index=pd.DatetimeIndex(pd.to_datetime(kase["spy_gappy"]["t"])))
+            peers = np.stack([
+                _aligned(pd.Series(np.asarray(p["c"], dtype=float), index=pd.DatetimeIndex(pd.to_datetime(p["t"]))), idx)
+                for p in kase["peers_gappy"]
+            ])
+            c = kase["candles"]
+            last_ms = int(idx[-1].timestamp() * 1000)
+            got = compute_v3_row(
+                np.asarray(c["o"], dtype=float), np.asarray(c["h"], dtype=float),
+                np.asarray(c["l"], dtype=float), np.asarray(c["c"], dtype=float),
+                np.asarray(c["v"], dtype=float), _aligned(spy, idx), peers, last_ms,
+            )
+        for col, want in kase["expected"].items():
+            _assert_close(got[col], want, 1e-12, f"v3.{name}.{col}")
 
 
 if __name__ == "__main__":
