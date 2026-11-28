@@ -15,6 +15,8 @@ import { chatApp } from './APIs/ChatAPI.js'
 import { googleAuth } from './controllers/googleAuthController.js'
 import { startAutomationScheduler } from './ml/automationJob.js'
 import { startAccuracyResolver } from './ml/accuracyResolver.js'
+import { activeReleaseId, verifyInstalled, fetchRelease } from './ml/modelRelease.js'
+import { warmV3ContextCache } from './ml/trainedPredictorV3.js'
 
 const app = exp()
 
@@ -95,6 +97,26 @@ const connectDB = async () => {
       // Start ML background schedulers (automation pass + accuracy resolution)
       startAutomationScheduler()
       startAccuracyResolver()
+      // Non-blocking warm-up so V3 ONNX models + SPY context are ready right after deploy.
+      void (async () => {
+        try {
+          const relId = activeReleaseId()
+          if (relId && relId !== 'unreleased' && !verifyInstalled(relId).ok) {
+            const releaseUrl =
+              process.env.ML_RELEASE_URL ||
+              `https://github.com/KChethansai/Stocks/releases/download/${relId}/marketforge-${relId}.tar.gz`
+            const fetched = await fetchRelease({ url: releaseUrl })
+            console.log(`[ML] Auto-fetch release ${relId}: ok=${fetched.ok}`)
+          }
+        } catch (err) {
+          console.warn('[ML] Startup release check:', err?.message || err)
+        }
+        try {
+          await warmV3ContextCache()
+        } catch (err) {
+          console.warn('[ML] Startup context warm:', err?.message || err)
+        }
+      })()
     })
 
     const gracefulShutdown = (signal) => {

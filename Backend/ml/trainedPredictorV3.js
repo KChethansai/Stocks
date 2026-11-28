@@ -9,6 +9,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import mongoose from 'mongoose'
 import { readCachedHistory, ensureHistory } from './history.js'
 import { computeV3Row, V3_COLUMNS, V3_MIN_CANDLES } from './featuresV3.js'
 import { V3_SECTOR_OF, V3_SECTORS } from './sectorMap.js'
@@ -279,16 +280,44 @@ export function quantilesToPriceBand({ lastClose, vol20, horizon, q10, q50, q90,
   }
 }
 
+let spyWarmPromise = null
+let lastSpyWarmFailureAt = 0
+const SPY_WARM_RETRY_MS = 60_000
+
+async function getSpyCandlesForInference() {
+  const cached = await readCachedHistory('SPY')
+  if (cached?.length >= V3_MIN_CANDLES) return cached
+  if (mongoose.connection?.readyState !== 1) return cached
+  if (Date.now() - lastSpyWarmFailureAt < SPY_WARM_RETRY_MS) return cached
+  if (!spyWarmPromise) {
+    spyWarmPromise = ensureHistory('SPY', { excludeIncomplete: true })
+      .then((rows) => {
+        if (!rows || rows.length < V3_MIN_CANDLES) lastSpyWarmFailureAt = Date.now()
+        return rows
+      })
+      .catch(() => {
+        lastSpyWarmFailureAt = Date.now()
+        return null
+      })
+      .finally(() => {
+        spyWarmPromise = null
+      })
+  }
+  const warmed = await spyWarmPromise
+  return warmed?.length >= V3_MIN_CANDLES ? warmed : cached
+}
+
 /**
  * Warm-cache-only loader for V3 inference (zero live Yahoo bursts per request).
- * Returns null cleanly when SPY/sector cache is missing/cold.
+ * Coalesces a single budgeted SPY fetch on cold databases so V3 ONNX serves
+ * immediately instead of staying in heuristic fallback until 16:15 cron.
  */
 export async function loadV3Inputs(symbol, featureColumns = V3_COLUMNS) {
   const ticker = String(symbol || '').toUpperCase().trim()
   const sector = V3_SECTOR_OF[ticker]
   if (!sector) return null
   const peers = (V3_SECTORS[sector] || []).filter((p) => p !== ticker)
-  const [candles, spy] = await Promise.all([ensureHistory(ticker), readCachedHistory('SPY')])
+  const [candles, spy] = await Promise.all([ensureHistory(ticker), getSpyCandlesForInference()])
   if (!candles?.length || !spy?.length) return null
   const peerDocs = await Promise.all(peers.map((p) => readCachedHistory(p)))
   const usablePeers = peerDocs.filter((h) => h?.length >= V3_MIN_CANDLES)

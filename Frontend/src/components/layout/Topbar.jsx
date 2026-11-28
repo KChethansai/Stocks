@@ -202,9 +202,10 @@ export default function Topbar({ onOpenCommand, onOpenTrade, onToggleMobileNav }
     setTimeout(() => setRefreshing(false), 600)
   }
 
-  const quoteLabel = latestVerifiedAt
-    ? `Quotes as of ${new Date(latestVerifiedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}${anyStale ? ' · some stale' : ''}`
-    : 'Quotes unavailable'
+  const quoteTime = latestVerifiedAt
+    ? new Date(latestVerifiedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    : null
+  const quoteLabel = quoteTime ? `Quotes · ${quoteTime}` : 'Quotes unavailable'
 
   const handleLogout = async () => {
     setUserDropdownOpen(false)
@@ -264,11 +265,16 @@ export default function Topbar({ onOpenCommand, onOpenTrade, onToggleMobileNav }
             onClick={handleManualRefresh}
             aria-label={`Refresh market prices. ${quoteLabel}`}
             aria-disabled={refreshing}
-            title="Market status unknown until a verified exchange calendar ships — click to refresh"
-            className="hidden lg:flex items-center gap-2 px-2.5 py-1.5 rounded-full border border-[rgba(255,255,255,0.08)] bg-[#111316] shrink-0 max-w-[220px] text-[var(--stone)] hover:text-[var(--ivory)] hover:border-[rgba(255,255,255,0.16)] transition focus:outline-none focus:border-[var(--brass)] cursor-pointer"
+            title={anyStale ? 'Quotes from latest session close · Click to refresh' : 'Market quotes verified · Click to refresh'}
+            className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full border border-[rgba(255,255,255,0.08)] bg-[#111316] shrink-0 text-[var(--stone)] hover:text-[var(--ivory)] hover:border-[rgba(255,255,255,0.16)] transition focus:outline-none focus:border-[var(--brass)] cursor-pointer"
           >
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--stone-muted)] shrink-0" aria-hidden="true"></span>
-            <span className="text-xs font-medium whitespace-nowrap truncate">
+            <span
+              className={`relative inline-flex rounded-full h-2 w-2 shrink-0 ${
+                quoteTime ? (anyStale ? 'bg-[var(--brass)]' : 'bg-[var(--gain)]') : 'bg-[var(--stone-muted)]'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="text-xs font-medium whitespace-nowrap">
               {quoteLabel}
             </span>
             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshing ? 'animate-spin text-[var(--brass)]' : ''}`} aria-hidden="true" />

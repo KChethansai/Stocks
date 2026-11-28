@@ -61,13 +61,6 @@ const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4000').repla
 // Letting the page grow instead is both the correct mobile behaviour and the
 // only way that case cannot happen.
 const ROW_MIN_H = 34        // one watchlist/signal row, floor
-// Ceiling on a row's height. This is the only knob that decides how much
-// surplus the rail gives back to the page. At 64 the rail hugged a 6-row list
-// into 489px of a 615px row and left a ~126px void beside the chart — the same
-// lopsided-column look this composition exists to remove. At 88 a 6-row list
-// fills its row exactly at 1440x900 (85px rows) while a 3-row list still stops
-// well short rather than inflating into an oversized empty card.
-const ROW_MAX_H = 88
 const ROW_CAP = 20          // past this the rail pages instead of growing
 const NARROW_CAP = 12       // stacked preview size; the page scrolls past it
 const SIGNAL_SYMBOL_CAP = 8 // the /ml-api/predict batch endpoint's own hard cap
@@ -432,37 +425,15 @@ export default function Dashboard() {
   const railLoading =
     panelTab === 'signals' ? signalsLoading : !stocksSettled && railItems.length === 0
 
-  const shown = railLoading ? 0 : Math.min(railItems.length, capacity)
   const railPages = Math.max(1, Math.ceil(railItems.length / capacity))
   const page = Math.min(panelTab === 'watchlist' ? watchPage : signalPage, railPages - 1)
   const setPage = panelTab === 'watchlist' ? setWatchPage : setSignalPage
   const visible = railItems.slice(page * capacity, page * capacity + capacity)
 
-  // Rows share whatever is left: a dense list stays at the compact floor and
-  // fills the rail exactly, a short list gets roomier rows rather than a
-  // stretched card. Never both, never neither. Floor, not round, so a page
-  // can never exceed the space it was measured against. The 64px ceiling is
-  // what stops a very short list from being faked out into filling the row:
-  // the honest answer to "3 rows in a 615px row" is a 297px card, not a
-  // 615px card holding three rows.
-  const unit = shown > 0
-    ? Math.max(ROW_MIN_H, Math.min(ROW_MAX_H, Math.floor((rowH - RAIL_CHROME) / shown)))
-    : ROW_MIN_H
-
-  // The rail hugs its data. Stretching a 3-row list into a 615px card is the
-  // oversized-empty-card failure; a short rail that ends where its data ends
-  // is honest, and the surplus stays with the chart.
-  const bodyH = railLoading
-    ? Math.max(0, rowH - RAIL_CHROME)
-    : Math.min(shown * unit, Math.max(0, rowH - RAIL_CHROME))
-  const railH = Math.min(
-    bodyH + RAIL_CHROME + (railPages > 1 ? RAIL_PAGER : 0),
-    rowH
-  )
-
-  // No inline height at all below lg, and none until the row has been measured
-  // once — so the very first paint is content-sized, never zero-height.
-  const railStyle = isWide && rowH > 0 ? { height: railH } : undefined
+  // The rail stretches with its row from lg up (`items-stretch`), matching
+  // Performance top and bottom cleanly on 1024px through 1920px+ screens.
+  // Below lg it returns undefined so mobile stacks naturally without clipping.
+  const railStyle = isWide && rowH > 0 ? { minHeight: Math.min(rowH, 240) } : undefined
 
   const panelTabs = [
     { value: 'watchlist', label: 'Watchlist', id: 'dash-tab-watchlist', controls: 'dash-panel-rail' },
@@ -490,7 +461,7 @@ export default function Dashboard() {
        Nothing is clipped: when the floors below cannot be met the column simply
        grows past the viewport and <main> scrolls, which is the right behaviour
        on mobile, short windows and zoomed-in views. */
-    <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col gap-3 px-4 pt-4 lg:h-full lg:min-h-0 lg:px-7 animate-fade-in">
+    <div className="flex min-h-full w-full flex-col gap-3 px-4 pt-4 pb-4 lg:h-full lg:min-h-0 lg:px-6 animate-fade-in">
 
       {/* ── 1. Portfolio summary — compact, shrink-0 ───────────────── */}
       <Reveal className="flex shrink-0 flex-wrap items-center justify-between gap-x-8 gap-y-2 rounded-2xl border border-white/8 bg-[#111316]/95 px-5 py-3">
@@ -606,11 +577,8 @@ export default function Dashboard() {
         </Reveal>
         </div>
 
-        {/* Secondary rail — Watchlist / Signals, ONE view at a time.
-            Reveal does not forward style, so the height lives on a plain
-            wrapper: that keeps the rail an explicit height instead of a
-            stretched one. */}
-        <div style={railStyle} className="flex w-full shrink-0 lg:w-[352px]" data-testid="mf-rail">
+        {/* Secondary rail — Watchlist / Signals, stretched cleanly alongside Performance */}
+        <div style={railStyle} className="flex w-full shrink-0 lg:w-[360px] xl:w-[400px]" data-testid="mf-rail">
         <Reveal
           as="aside"
           className="flex w-full flex-1 flex-col rounded-2xl border border-white/8 bg-[#111316]/95 p-4"
@@ -640,16 +608,7 @@ export default function Dashboard() {
             className="flex min-h-0 flex-1 flex-col pt-1"
             >
               <div
-                className="flex min-h-0 flex-1 flex-col divide-y divide-white/5"
-                // Wide only, for the same reason `railStyle` is (line ~465):
-                // below lg the panel row is `flex-col`, so `rowH` is the whole
-                // stacked column — chart + gap + rail. Dividing that by the row
-                // count to size the rail makes the rail's height an input to its
-                // own measurement: every ResizeObserver tick grew the list, and
-                // it settled far above the ROW_MIN_H floor the constant exists to
-                // enforce. Below lg the list is content-sized and the page
-                // scrolls, which is the correct behaviour there anyway.
-                style={isWide && shown > 0 ? { height: shown * unit } : undefined}
+                className="flex min-h-0 flex-1 flex-col justify-between divide-y divide-white/5"
               >
               {railLoading ? (
                 <RowSkeleton />

@@ -554,13 +554,34 @@ const buildAccuracyFilter = (req, extra = {}) => {
 }
 
 const accuracySummary = async (query, limit = 30) => {
-  const logs = await predictionLogModel
-    .find({ ...query, resolvedAt: { $ne: null } })
-    .sort({ resolvedAt: -1 })
-    .limit(limit)
-    .lean()
+  const [logs, pendingLogs] = await Promise.all([
+    predictionLogModel
+      .find({ ...query, resolvedAt: { $ne: null } })
+      .sort({ resolvedAt: -1 })
+      .limit(limit)
+      .lean(),
+    predictionLogModel
+      .find({ ...query, resolvedAt: null })
+      .select('horizonDays targetDate provenance')
+      .sort({ targetDate: 1 })
+      .limit(500)
+      .lean()
+  ])
   const summary = summarizeAccuracyLogs(logs)
-  return { ...summary, drift: computeDriftStatus(logs) }
+  const pendingByHorizon = {}
+  for (const row of pendingLogs) {
+    const key = `${row.horizonDays || 1}d`
+    pendingByHorizon[key] = (pendingByHorizon[key] || 0) + 1
+  }
+  return {
+    ...summary,
+    drift: computeDriftStatus(logs),
+    pendingSummary: {
+      pendingCount: pendingLogs.length,
+      nextResolveAt: pendingLogs[0]?.targetDate || null,
+      pendingByHorizon
+    }
+  }
 }
 
 mlApp.get('/accuracy/:symbol', async (req, res, next) => {

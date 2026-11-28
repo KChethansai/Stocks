@@ -35,39 +35,117 @@ const HORIZON_OPTIONS = HORIZONS.map((h) => ({
 const fmtPrice = (value) =>
   Number.isFinite(Number(value)) ? `$${Number(value).toFixed(2)}` : '--'
 
-const fmtPct = (fraction, digits = 0) =>
-  Number.isFinite(Number(fraction)) ? `${(Number(fraction) * 100).toFixed(digits)}%` : '--'
+const fmtPct = (fraction, digits = 0) => {
+  const n = Number(fraction)
+  if (!Number.isFinite(n)) return '--'
+  const val = Math.abs(n * 100) < 0.5 * 10 ** (-digits) ? 0 : n * 100
+  return `${val.toFixed(digits)}%`
+}
+
+const fmtSignedPctValue = (pctVal, digits = 2) => {
+  const raw = Number(pctVal)
+  if (!Number.isFinite(raw)) return '--'
+  const threshold = 0.5 * 10 ** (-digits)
+  const normalized = Math.abs(raw) < threshold ? 0 : raw
+  if (normalized === 0) return `${(0).toFixed(digits)}%`
+  return `${normalized > 0 ? '+' : ''}${normalized.toFixed(digits)}%`
+}
+
+const normalizeZeroString = (str) =>
+  str.replace(/-(0(?:\.0+)?%)/g, '$1').replace(/-(0(?:\.0+)?\/d)/g, '0.00%/d')
+
+const convictionLabel = (tier) => {
+  if (tier === 'ACTIONABLE') return 'High Conviction'
+  if (tier === 'WEAK') return 'Moderate'
+  return 'Low Conviction'
+}
+
+const convictionColor = (tier) => {
+  if (tier === 'ACTIONABLE') return 'text-[var(--brass)]'
+  if (tier === 'WEAK') return 'text-[var(--ivory)]'
+  return 'text-[var(--stone)]'
+}
+
+/**
+ * Parse verbose backend signal factor sentences into crisp 2-column metric rows
+ * without truncating text or exposing internal slugs.
+ */
+function parseFactorRows(factors) {
+  if (!Array.isArray(factors)) return []
+  const rows = []
+  for (const item of factors) {
+    if (item && typeof item === 'object' && item.label) {
+      rows.push({
+        label: String(item.label),
+        value: String(item.value ?? '--'),
+        tone: item.impact === 'positive' ? 'gain' : item.impact === 'negative' ? 'loss' : 'neutral'
+      })
+      continue
+    }
+    const text = String(item || '')
+    if (!text) continue
+    if (/SMA5/i.test(text)) {
+      const m = text.match(/([+-]?\d+(?:\.\d+)?)%\s*gap/i)
+      const val = m ? normalizeZeroString(`${m[1]}%`) : (/above/i.test(text) ? 'Bullish' : 'Bearish')
+      rows.push({
+        label: 'SMA 5 / 20',
+        value: val,
+        tone: /above|bullish/i.test(text) ? 'gain' : /below|bearish/i.test(text) ? 'loss' : 'neutral'
+      })
+    } else if (/trend slope/i.test(text)) {
+      const m = text.match(/\(([+-]?\d+(?:\.\d+)?)%\s*of price\)/i)
+      const val = m ? normalizeZeroString(`${m[1]}%/d`) : '--'
+      rows.push({
+        label: '20d Trend',
+        value: val,
+        tone: val.startsWith('+') ? 'gain' : val.startsWith('-') ? 'loss' : 'neutral'
+      })
+    } else if (/10-day momentum/i.test(text)) {
+      const m = text.match(/([+-]?\d+(?:\.\d+)?)%/i)
+      const val = m ? fmtSignedPctValue(Number(m[1]), 1) : '--'
+      rows.push({
+        label: '10d Momentum',
+        value: val,
+        tone: val.startsWith('+') ? 'gain' : val.startsWith('-') ? 'loss' : 'neutral'
+      })
+    } else if (/RSI/i.test(text)) {
+      const m = text.match(/RSI at\s*(\d+(?:\.\d+)?)/i)
+      const val = m ? m[1] : '--'
+      rows.push({
+        label: 'RSI (14)',
+        value: val,
+        tone: /oversold/i.test(text) ? 'gain' : /overbought/i.test(text) ? 'loss' : 'neutral'
+      })
+    } else if (/volatility/i.test(text)) {
+      const m = text.match(/([+-]?\d+(?:\.\d+)?)%/i)
+      const val = m ? `${Math.abs(Number(m[1])).toFixed(2)}%` : '--'
+      rows.push({
+        label: 'Daily Volatility',
+        value: val,
+        tone: /elevated|dampened/i.test(text) ? 'loss' : 'neutral'
+      })
+    }
+  }
+  return rows.slice(0, 4)
+}
 
 const directionStyle = (dir) => {
   if (dir === 'UP') {
     return {
-      text: 'text-[var(--gain)]',
       pill: 'text-[var(--gain)] bg-[rgba(79,178,134,0.12)] border-[rgba(79,178,134,0.3)]',
       Icon: ArrowUpRight
     }
   }
   if (dir === 'DOWN') {
     return {
-      text: 'text-[var(--loss)]',
       pill: 'text-[var(--loss)] bg-[rgba(220,76,76,0.12)] border-[rgba(220,76,76,0.3)]',
       Icon: ArrowDownRight
     }
   }
   return {
-    text: 'text-[var(--stone)]',
     pill: 'text-[var(--stone)] bg-[#181B1F] border-[rgba(255,255,255,0.08)]',
     Icon: Minus
   }
-}
-
-const tierPillClass = (tier) => {
-  if (tier === 'ACTIONABLE') {
-    return 'text-[var(--brass)] bg-[rgba(201,169,110,0.12)] border-[rgba(201,169,110,0.35)]'
-  }
-  if (tier === 'WEAK') {
-    return 'text-[var(--ivory)] bg-[#181B1F] border-[rgba(255,255,255,0.14)]'
-  }
-  return 'text-[var(--stone)] bg-[#181B1F] border-[rgba(255,255,255,0.08)]'
 }
 
 export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChange, onPredictionLoaded }) {
@@ -97,7 +175,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
             loading: false,
             prediction: null,
             insufficient: true,
-            message: res?.message || 'Insufficient historical candles for forecast'
+            message: res?.message || 'Insufficient historical sessions for forecast'
           })
           return
         }
@@ -139,6 +217,10 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
     ? Math.max(2, Math.min(98, ((cur - lo) / span) * 100))
     : null
 
+  const factorRows = parseFactorRows(p?.factors)
+  const isTrainedOnnx = Boolean(p?.trained && p?.provenance === 'trained-onnx')
+  const engineLabel = isTrainedOnnx ? 'Calibrated V3 · ONNX' : 'Technical Model'
+
   return (
     <section
       aria-label={`ML Forecast for ${symbol}`}
@@ -147,12 +229,10 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
       {/* Header + 1d-5d Horizon Selector */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Activity className="w-4 h-4 text-[var(--brass)] shrink-0" aria-hidden="true" />
-          <div className="min-w-0">
-            <h3 className="text-xs font-semibold text-[var(--ivory)] whitespace-nowrap">
-              {symbol} Forecast
-            </h3>
-          </div>
+          <Activity className="w-3.5 h-3.5 text-[var(--brass)] shrink-0" aria-hidden="true" />
+          <h3 className="text-xs font-semibold text-[var(--ivory)] truncate">
+            {symbol} Outlook
+          </h3>
         </div>
         <div
           role="group"
@@ -165,7 +245,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
               type="button"
               onClick={() => setHorizon(h)}
               aria-pressed={horizon === h}
-              className={`px-1.5 py-1 rounded-md text-[10px] font-mono transition cursor-pointer ${
+              className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono transition cursor-pointer ${
                 horizon === h
                   ? 'bg-[var(--ivory)] text-[#0B0C0E] font-semibold'
                   : 'text-[var(--stone)] hover:text-[var(--ivory)]'
@@ -193,9 +273,9 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
 
       {!state.loading && p && (
         <>
-          {/* Direction + Strength Tier + Confidence */}
+          {/* Direction + Inline Conviction + Confidence */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <span
                 className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-mono font-semibold ${dirStyle.pill}`}
               >
@@ -203,12 +283,8 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                 <span>{p.direction}</span>
               </span>
               {p.signalStrength?.tier && (
-                <span
-                  className={`inline-flex items-center rounded-md border px-2 py-1 text-[10px] font-mono tracking-wider ${tierPillClass(
-                    p.signalStrength.tier
-                  )}`}
-                >
-                  {p.signalStrength.tier}
+                <span className={`text-xs font-medium ${convictionColor(p.signalStrength.tier)}`}>
+                  {convictionLabel(p.signalStrength.tier)}
                 </span>
               )}
             </div>
@@ -217,56 +293,57 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
               <div className="text-lg font-mono font-semibold tabular-nums text-[var(--ivory)] leading-none">
                 {fmtPct(p.confidence, 1)}
               </div>
-              <div className="text-[10px] font-mono text-[var(--stone)] mt-0.5">
-                {p.calibrated ? 'Calibrated Prob.' : 'Heuristic Score'}
+              <div className="text-[11px] text-[var(--stone)] mt-0.5">
+                Confidence
               </div>
             </div>
           </div>
 
-          {/* 3-Class Calibrated Probability Segmented Bar */}
+          {/* 3-Class Calibrated Probability Bar */}
           {probs && (
             <div className="space-y-1.5">
               <div
                 className="flex h-2 w-full overflow-hidden rounded-full bg-[#181B1F] border border-[rgba(255,255,255,0.06)]"
-                aria-label="Calibrated class probabilities"
+                aria-label="Class probabilities"
               >
                 <div
                   style={{ width: `${downPct}%` }}
-                  className="bg-[var(--loss)] transition-all duration-300"
-                  title={`DOWN ${downPct.toFixed(1)}%`}
+                  className="bg-[var(--loss)] transition-[width] duration-300"
+                  title={`Down ${downPct.toFixed(1)}%`}
                 />
                 <div
                   style={{ width: `${neutralPct}%` }}
-                  className="bg-[#525760] transition-all duration-300"
-                  title={`NEUTRAL ${neutralPct.toFixed(1)}%`}
+                  className="bg-[#525760] transition-[width] duration-300"
+                  title={`Flat ${neutralPct.toFixed(1)}%`}
                 />
                 <div
                   style={{ width: `${upPct}%` }}
-                  className="bg-[var(--gain)] transition-all duration-300"
-                  title={`UP ${upPct.toFixed(1)}%`}
+                  className="bg-[var(--gain)] transition-[width] duration-300"
+                  title={`Up ${upPct.toFixed(1)}%`}
                 />
               </div>
-              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--stone)]">
-                <span className="text-[var(--loss)]">DOWN {downPct.toFixed(0)}%</span>
-                <span>FLAT {neutralPct.toFixed(0)}%</span>
-                <span className="text-[var(--gain)]">UP {upPct.toFixed(0)}%</span>
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--stone)]">
+                <span className="text-[var(--loss)]">Down {Math.round(downPct)}%</span>
+                <span>Flat {Math.round(neutralPct)}%</span>
+                <span className="text-[var(--gain)]">Up {Math.round(upPct)}%</span>
               </div>
             </div>
           )}
 
-          {/* Conformal 80% [q10 — q50 — q90] Price Band */}
+          {/* Expected Range Band */}
           {Number.isFinite(lo) && Number.isFinite(hi) && (
-            <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/60 p-3 space-y-2">
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--stone)]">
-                <span>{p.calibrated ? 'Conformal 80% Band' : 'Projected Range'}</span>
+            <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/60 p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] text-[var(--stone)]">
+                <span>
+                  Expected Range <span className="text-[var(--stone-muted)]">· 80% Band</span>
+                </span>
                 {Number.isFinite(p.expectedChangePct) && (
                   <span
-                    className={`tabular-nums font-semibold ${
+                    className={`font-mono tabular-nums font-semibold ${
                       p.expectedChangePct >= 0 ? 'text-[var(--gain)]' : 'text-[var(--loss)]'
                     }`}
                   >
-                    {p.expectedChangePct >= 0 ? '+' : ''}
-                    {p.expectedChangePct.toFixed(2)}%
+                    {fmtSignedPctValue(p.expectedChangePct, 2)}
                   </span>
                 )}
               </div>
@@ -280,80 +357,69 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                 />
                 {curPos !== null && (
                   <span
-                    title={`Spot ${fmtPrice(cur)}`}
+                    title={`Current ${fmtPrice(cur)}`}
                     style={{ left: `${curPos}%` }}
                     className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-3.5 rounded-full bg-[var(--stone)]"
                   />
                 )}
                 <span
-                  title={`q50 Target ${fmtPrice(med)}`}
+                  title={`Expected ${fmtPrice(med)}`}
                   style={{ left: `${medPos}%` }}
                   className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[var(--ivory)] border border-[#0B0C0E] shadow"
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+              <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
                 <div>
-                  <span className="text-[10px] text-[var(--stone)] block">q10 Low</span>
+                  <span className="font-sans text-[11px] text-[var(--stone)] block">Lower Bound</span>
                   <span className="text-[var(--ivory)]">{fmtPrice(lo)}</span>
                 </div>
                 <div className="text-center">
-                  <span className="text-[10px] text-[var(--brass)] block">q50 Target</span>
+                  <span className="font-sans text-[11px] text-[var(--brass)] block">Expected</span>
                   <span className="text-[var(--ivory)] font-semibold">{fmtPrice(med)}</span>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-[var(--stone)] block">q90 High</span>
+                  <span className="font-sans text-[11px] text-[var(--stone)] block">Upper Bound</span>
                   <span className="text-[var(--ivory)]">{fmtPrice(hi)}</span>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Top Signal Factors */}
-          {Array.isArray(p.factors) && p.factors.length > 0 && (
-            <div className="space-y-1">
-              {p.factors.slice(0, 3).map((factor, idx) => {
-                const label = typeof factor === 'string'
-                  ? factor
-                  : (factor?.label || factor?.name || '')
-                if (!label) return null
-                const tone = typeof factor === 'object' && factor?.impact === 'positive'
-                  ? 'text-[var(--gain)]'
-                  : typeof factor === 'object' && factor?.impact === 'negative'
-                    ? 'text-[var(--loss)]'
-                    : /oversold|neutral|positive|bull/i.test(label)
-                      ? 'text-[var(--gain)]'
-                      : /overbought|elevated|bear|dampened/i.test(label)
-                        ? 'text-[var(--loss)]'
-                        : 'text-[var(--brass)]'
-                return (
-                  <div
-                    key={`${label}-${idx}`}
-                    className="flex items-center gap-1.5 rounded-md border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/70 px-2 py-1 text-[10px] font-mono text-[var(--stone)]"
+          {/* Key Metric Rows */}
+          {factorRows.length > 0 && (
+            <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#0B0C0E]/50 px-3 py-2 divide-y divide-[rgba(255,255,255,0.05)]">
+              {factorRows.map((row) => (
+                <div key={row.label} className="flex items-center justify-between py-1.5 text-xs">
+                  <span className="text-[var(--stone)]">{row.label}</span>
+                  <span
+                    className={`font-mono font-medium tabular-nums ${
+                      row.tone === 'gain'
+                        ? 'text-[var(--gain)]'
+                        : row.tone === 'loss'
+                          ? 'text-[var(--loss)]'
+                          : 'text-[var(--ivory)]'
+                    }`}
                   >
-                    <span className={tone}>•</span>
-                    <span className="truncate">{label}</span>
-                  </div>
-                )
-              })}
+                    {row.value}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
 
-          {/* Provenance Footer */}
-          <div className="pt-2 border-t border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--stone)]">
+          {/* Clean Engine Footer */}
+          <div className="pt-2 border-t border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-2 text-xs text-[var(--stone)]">
             <div className="flex items-center gap-1.5 min-w-0">
-              {p.calibrated ? (
+              {isTrainedOnnx ? (
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--gain)] shrink-0" aria-hidden="true" />
               ) : (
                 <ShieldAlert className="w-3.5 h-3.5 text-[var(--brass)] shrink-0" aria-hidden="true" />
               )}
-              <span className="truncate">{p.model || p.provenance}</span>
+              <span className="truncate">{engineLabel}</span>
             </div>
-            <Link
-              to="/accuracy"
-              className="text-[var(--brass)] hover:underline shrink-0"
-            >
-              Validation →
+            <Link to="/accuracy" className="text-[var(--brass)] hover:underline shrink-0 font-medium">
+              Accuracy →
             </Link>
           </div>
         </>
@@ -416,7 +482,7 @@ export function AutomationPanel({
           <button
             type="button"
             onClick={() => onToggleAutomation?.(symbol, !automationRule.enabled)}
-            className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
+            className={`text-[11px] font-mono px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
               automationRule.enabled
                 ? 'bg-[rgba(79,178,134,0.12)] text-[var(--gain)] border-[rgba(79,178,134,0.3)]'
                 : 'bg-[#181B1F] text-[var(--stone)] border-[rgba(255,255,255,0.08)]'
@@ -430,7 +496,7 @@ export function AutomationPanel({
       <form onSubmit={submit} className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--stone)] block mb-1">
+            <label className="text-[11px] text-[var(--stone)] block mb-1">
               Trigger
             </label>
             <Select
@@ -442,7 +508,7 @@ export function AutomationPanel({
           </div>
 
           <div>
-            <label className="text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--stone)] block mb-1">
+            <label className="text-[11px] text-[var(--stone)] block mb-1">
               Action
             </label>
             <Select
@@ -456,7 +522,7 @@ export function AutomationPanel({
 
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--stone)] block mb-1">
+            <label className="text-[11px] text-[var(--stone)] block mb-1">
               Horizon
             </label>
             <Select
@@ -470,7 +536,7 @@ export function AutomationPanel({
           <div>
             <label
               htmlFor={`rule-conf-${symbol}`}
-              className="text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--stone)] block mb-1"
+              className="text-[11px] text-[var(--stone)] block mb-1"
             >
               Min Conf %
             </label>
@@ -487,11 +553,10 @@ export function AutomationPanel({
         </div>
 
         {action !== 'ALERT' && !alphaVerified && (
-          <div className="rounded-lg border border-[rgba(201,169,110,0.3)] bg-[rgba(201,169,110,0.08)] px-2.5 py-2 text-[11px] text-[var(--brass)] flex items-start gap-2">
+          <div className="rounded-lg border border-[rgba(201,169,110,0.3)] bg-[rgba(201,169,110,0.08)] px-2.5 py-2 text-xs text-[var(--brass)] flex items-start gap-2">
             <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Autonomous {action} stays fail-closed while <code className="font-mono">alphaVerified=false</code>. Use{' '}
-              <strong>Alert Only</strong> for live notifications.
+              Auto-trading is guarded in paper mode. Use <strong>Alert Only</strong> for live signals.
             </span>
           </div>
         )}
