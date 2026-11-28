@@ -118,7 +118,7 @@ describe('refreshSymbolForExecution', () => {
     const symbol = uniqueSymbol()
     const row = await refreshSymbolForExecution(
       base(symbol),
-      async () => [providerQuote(symbol, { marketState: null })]
+      async () => [providerQuote(symbol, { marketState: null, regularMarketTime: new Date(Date.now() - 1000) })]
     )
     assert.ok(row, 'a missing session must be derived, not rejected')
     assert.ok(['REGULAR', 'CLOSED'].includes(row.marketState), row.marketState)

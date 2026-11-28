@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from . import campaign, data, refresh
+from . import campaign, data, import_stooq, refresh
 
 
 def test_refuse_real_latest():
@@ -166,12 +166,38 @@ def test_valid_provider_and_redirect_allowlist():
     assert handler.redirect_request(request, None, 302, "found", {}, allowed).full_url == allowed
 
 
+def test_stooq_bounds_and_redirects():
+    class BigResp(io.BytesIO):
+        def read(self, size=-1):
+            assert size == import_stooq.MAX_STOOQ_BYTES + 1
+            return b"x" * (import_stooq.MAX_STOOQ_BYTES + 1)
+
+    with patch("urllib.request.build_opener", return_value=SimpleNamespace(open=lambda req, timeout: BigResp())):
+        try:
+            import_stooq.fetch_stooq_csv("AAPL")
+        except ValueError as exc:
+            assert "exceeds" in str(exc)
+        else:
+            raise AssertionError("oversized Stooq response must be rejected")
+
+    handler = import_stooq._StooqRedirectHandler()
+    req = urllib.request.Request("https://stooq.com/q/d/l/?s=aapl.us&i=d")
+    for bad_url in ("http://stooq.com/x", "https://evil.example/x"):
+        try:
+            handler.redirect_request(req, None, 302, "found", {}, bad_url)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted redirect {bad_url}")
+
+
 def main():
     test_refuse_real_latest()
     test_atomic_latest_and_failure()
     test_reject_malformed_provider_before_persistence()
     test_valid_provider_and_redirect_allowlist()
-    print("4 ML safety checks passed: directory preservation, atomic pointers, provider bounds, HTTPS redirects")
+    test_stooq_bounds_and_redirects()
+    print("5 ML safety checks passed: directory preservation, atomic pointers, provider bounds, HTTPS redirects, stooq bounds")
 
 
 if __name__ == "__main__":

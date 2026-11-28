@@ -220,7 +220,7 @@ def main() -> None:
         raw = fetch_ohlcv(args.symbols, start=args.start, synthetic=args.synthetic)
     if not raw:
         raise SystemExit("No data fetched — check network or --synthetic")
-    data = build_all(raw, horizon=args.horizon)
+    data = build_all({k: v for k, v in raw.items() if k in APP_TICKERS}, horizon=args.horizon)
     label_col = f"label_{args.horizon}d"
     data = data.dropna(subset=FEATURE_COLUMNS + [label_col])
     if data.empty:
@@ -299,6 +299,7 @@ def main() -> None:
         tree_method="hist",
         n_jobs=-1,
         early_stopping_rounds=20,
+        random_state=7,
     )
     xgb.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
     xgb_va = xgb.predict_proba(X_va)
@@ -313,6 +314,7 @@ def main() -> None:
             lgbm = LGBMClassifier(
                 n_estimators=300, max_depth=-1, learning_rate=0.05,
                 subsample=0.8, colsample_bytree=0.8, n_jobs=-1, verbose=-1,
+                random_state=7,
             )
             lgbm.fit(X_tr, y_tr, eval_set=[(X_va, y_va)])
             lgbm_va = lgbm.predict_proba(X_va)
@@ -420,7 +422,7 @@ def main() -> None:
             export_est, initial_types=initial, target_opset=12, zipmap=False
         )
     else:
-        onnx_model = onnxmltools.convert_xgboost(export_est, initial_types=initial)
+        onnx_model = onnxmltools.convert_xgboost(export_est, initial_types=initial, zipmap=False)
     onnx_path = OUT_DIR / f"predictor-{args.horizon}d.onnx"
     with onnx_path.open("wb") as fh:
         fh.write(onnx_model.SerializeToString())

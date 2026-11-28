@@ -242,7 +242,7 @@ export default function Analytics() {
         <Reveal delay={0.1} className="xl:col-span-4 flex flex-col gap-6">
           {/* Sector Exposure Module */}
           <SpotlightCard
-            spotlightColor="rgba(59, 130, 246, 0.15)"
+            spotlightColor="rgba(201, 169, 110, 0.15)"
             tiltIntensity={4}
             className="bg-[#111316]/95 rounded-2xl border border-white/8 p-5 sm:p-6"
           >
@@ -334,7 +334,7 @@ export default function Analytics() {
       <Reveal delay={0.12}>
           {/* Trading Activity (30D) Module */}
           <SpotlightCard
-            spotlightColor="rgba(34, 197, 94, 0.15)"
+            spotlightColor="rgba(79, 178, 134, 0.15)"
             tiltIntensity={4}
             className="bg-[#111316]/95 rounded-2xl border border-white/8 p-5 sm:p-6 flex-1 flex flex-col"
           >

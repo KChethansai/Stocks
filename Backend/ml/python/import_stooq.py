@@ -1,22 +1,16 @@
 """Import wider historical OHLCV from Stooq free CSVs into data/raw/ as parquet.
 
-Why Stooq: (a) free, no API key, ~15k US tickers, (b) daily adjusted OHLCV,
-(c) downloads are one HTTP GET each so a 500-symbol universe is minutes,
-(d) it backfills decades, unlike the recent-only endpoints.
-
-Usage:
-    .venv/bin/python -m ml.python.import_stooq AAPL NVDA ...   # symbols
-    .venv/bin/python -m ml.python.import_stooq --list sp500.txt
-    .venv/bin/python -m ml.python.import_stooq --all           # data.py CURRENT_TICKERS
-
-Output: Backend/ml/data/raw/{SYMBOL}.parquet (schema from data.fetch_ohlcv)
-This directory is only an optional training-time cache — never read by the server.
+Hardened transport: HTTPS-only, explicit 12s timeout, 16 MB response byte cap,
+and host allowlist (`stooq.com`).
 """
 from __future__ import annotations
 
 import argparse
+import io
 import time
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -24,13 +18,38 @@ from .data import CURRENT_TICKERS
 
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 BASE = "https://stooq.com/q/d/l/?s={ticker}.us&i=d"
+MAX_STOOQ_BYTES = 16_000_000
+STOOQ_TIMEOUT_S = 12
+
+
+class _StooqRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urlsplit(newurl)
+        if url.scheme != "https" or url.hostname not in {"stooq.com", "www.stooq.com"}:
+            raise ValueError(f"Blocked Stooq redirect outside allowlist: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_stooq_csv(symbol: str) -> pd.DataFrame:
+    """Bounded HTTPS GET for one Stooq daily CSV."""
+    url = BASE.format(ticker=symbol.lower())
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname != "stooq.com":
+        raise ValueError(f"Invalid Stooq URL: {url}")
+    opener = urllib.request.build_opener(_StooqRedirectHandler())
+    req = urllib.request.Request(url, headers={"User-Agent": "MarketForge/1.0"})
+    with opener.open(req, timeout=STOOQ_TIMEOUT_S) as resp:
+        payload = resp.read(MAX_STOOQ_BYTES + 1)
+    if len(payload) > MAX_STOOQ_BYTES:
+        raise ValueError(f"Stooq response for {symbol} exceeds {MAX_STOOQ_BYTES} bytes")
+    return pd.read_csv(io.BytesIO(payload), index_col=0)
 
 
 def save_one(symbol: str, df: pd.DataFrame) -> None:
     df = df.rename(columns={"Open": "open", "High": "high", "Low": "low",
                             "Close": "close", "Volume": "volume"})
     df.index = pd.to_datetime(df.index)
-    df = df[df["close"] > 0]
+    df = df[df["close"] > 0].sort_index()
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     df.to_parquet(RAW_DIR / f"{symbol}.parquet")
 
@@ -53,7 +72,7 @@ def main() -> None:
 
     for sym in symbols:
         try:
-            df = pd.read_csv(BASE.format(ticker=sym.lower()), index_col=0)
+            df = fetch_stooq_csv(sym)
             if df.empty:
                 print(f"[stooq] {sym}: empty (ticker not found?)"); continue
             save_one(sym, df)

@@ -13,11 +13,13 @@ import {
   User,
   PlusCircle,
   RefreshCw,
+  Sparkles,
   X
 } from 'lucide-react'
 import { useTrade } from '../../store/tradeStore'
 import { fmtMoney, fmtPct } from '../../utils/format'
 import { Button } from '../ui/Button'
+import { CHATBOT_ENABLED } from '../../lib/featureFlags'
 
 const NAV_ITEMS = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, category: 'Go to' },
@@ -42,7 +44,7 @@ function readRecent() {
   }
 }
 
-export default function CommandPalette({ isOpen, onClose, onOpenTrade }) {
+export default function CommandPalette({ isOpen, onClose, onOpenTrade, onOpenChat }) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [recent, setRecent] = useState([])
@@ -101,6 +103,9 @@ export default function CommandPalette({ isOpen, onClose, onOpenTrade }) {
   const filteredActions = useMemo(() => {
     const rows = [
       { kind: 'action', section: 'actions', actionId: 'open-trade', label: 'Open trade', icon: PlusCircle },
+      ...(CHATBOT_ENABLED
+        ? [{ kind: 'action', section: 'actions', actionId: 'open-copilot', label: 'Ask Copilot', icon: Sparkles }]
+        : []),
       { kind: 'action', section: 'actions', actionId: 'refresh-prices', label: 'Refresh prices', icon: RefreshCw },
     ]
     if (!query.trim()) return rows
@@ -158,6 +163,8 @@ export default function CommandPalette({ isOpen, onClose, onOpenTrade }) {
       if (action.actionId === 'open-trade') {
         if (onOpenTrade) onOpenTrade(null)
         else navigate('/markets')
+      } else if (action.actionId === 'open-copilot') {
+        onOpenChat?.()
       } else if (action.actionId === 'refresh-prices') {
         fetchStocks?.()
       }

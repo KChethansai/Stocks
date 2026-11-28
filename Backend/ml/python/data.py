@@ -37,11 +37,14 @@ APP_TICKERS = [
 
 # Market-context inputs only — never offered as tradable app symbols.
 MARKET_CONTEXT_TICKERS = ["SPY", "QQQ", "DIA", "IWM"]
+SECTOR_CONTEXT_TICKERS = ["XLK", "XLF", "XLE", "XLY"]
 
 # Default real-training universe: supported app tickers + market context.
 TRAIN_TICKERS = APP_TICKERS + MARKET_CONTEXT_TICKERS
 
 CURRENT_TICKERS = TRAIN_TICKERS  # backward-compat alias
+
+MAX_OHLCV_ROWS = 20_000
 
 DATASET_ROOT = Path(__file__).resolve().parents[2] / "data"
 RAW_DIR = DATASET_ROOT / "raw"
@@ -106,8 +109,9 @@ def fetch_ohlcv(
             "close": c, "volume": v if v is not None else 0,
         })
         df.index = pd.to_datetime(df.index)
-        # Align to the exact daily closes to drop overnight gaps cleanly.
-        df = df[df["close"] > 0].sort_index()
+        # Bounded row count & finite positive close check before persistence.
+        df = df.tail(MAX_OHLCV_ROWS)
+        df = df[np.isfinite(df["close"]) & (df["close"] > 0)].sort_index()
         if not df.empty:
             out[sym] = df
     return out

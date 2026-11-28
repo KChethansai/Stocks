@@ -7,7 +7,14 @@ export async function fetchPrediction(symbol, horizon = 1) {
     `${API_BASE}/ml-api/predict/${symbol}?horizon=${horizon}`,
     { withCredentials: true }
   )
-  return data.prediction
+  return data
+}
+
+export async function fetchModelStatus() {
+  const { data } = await axios.get(`${API_BASE}/ml-api/model-status`, {
+    withCredentials: true
+  })
+  return data
 }
 
 export async function fetchAccuracy(symbol) {

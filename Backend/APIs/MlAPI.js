@@ -6,9 +6,13 @@ import { automationRuleModel } from '../models/AutomationRuleModel.js'
 import { alertModel } from '../models/AlertModel.js'
 import { predict, predictBatch } from '../ml/predictor.js'
 import { getModelStatus } from '../ml/trainedPredictor.js'
-import { activeReleaseId, verifyInstalled, checkRuntime } from '../ml/modelRelease.js'
+import { getV3ModelStatus } from '../ml/trainedPredictorV3.js'
+import { activeReleaseId, activeReleaseManifest, verifyInstalled, checkRuntime } from '../ml/modelRelease.js'
 import { predictionLogModel } from '../models/PredictionLogModel.js'
-import { resolvePredictionAccuracy } from '../ml/accuracyResolver.js'
+import { resolvePredictionAccuracy, computeDriftStatus } from '../ml/accuracyResolver.js'
+import { summarizeAccuracyLogs } from '../ml/accuracyStats.js'
+import { createLruCache } from '../config/cache.js'
+import { usSessionDate } from '../services/sessionClock.js'
 
 export const mlApp = exp.Router()
 
@@ -19,7 +23,7 @@ const isObjectId = (value) => /^[a-fA-F0-9]{24}$/.test(value || '')
 // Predictions are deterministic per (symbol, horizon) until new candles land,
 // so a short in-memory TTL removes most of the recompute + Yahoo traffic.
 const PREDICTION_TTL_MS = 5 * 60 * 1000
-const predictionCache = new Map()
+const predictionCache = createLruCache({ max: 250 })
 
 // Presentation-only metric. It is deliberately opt-in and clearly marked so
 // it cannot be mistaken for verified model performance.
@@ -77,7 +81,12 @@ async function predictSymbol(symbol, horizonDays = 1) {
   const hit = predictionCache.get(key)
   if (hit && Date.now() - hit.at < PREDICTION_TTL_MS) return hit.value
 
-  const prediction = await predict(symbol, { horizon: horizonDays })
+  const prediction = await predict(symbol, {
+    horizon: horizonDays,
+    onShadow: (shadow) => {
+      void logPrediction(shadow, horizonDays, { shadow: true })
+    }
+  })
 
   // Enrich with live stock metadata so widgets can render without a second call.
   const stock = await stockModel.findOne({ symbol }).lean()
@@ -138,17 +147,17 @@ async function predictSymbolBatch(symbols, horizonDays = 1) {
   return symbols.map((s) => bySymbol.get(s)).filter(Boolean)
 }
 
-async function logPrediction(prediction, horizonDays) {
+async function logPrediction(prediction, horizonDays, { shadow = false } = {}) {
   try {
     const price = prediction.currentPrice ?? prediction.livePrice
     if (!(price > 0)) return
     const createdAt = new Date()
-    // Calendar estimate for due-query only — resolution counts TRADING sessions
-    // forward from the prediction candle (see accuracyResolver), so weekends /
-    // holidays never shift the horizon.
+    const releaseId = prediction.releaseId || activeReleaseCached() || 'unreleased'
+    const sessionDay = usSessionDate(prediction.asOf || createdAt)
+    const sessionKey = `${releaseId}:${prediction.symbol}:${horizonDays}:${sessionDay}`
     const targetDate = new Date(createdAt)
     targetDate.setUTCDate(targetDate.getUTCDate() + horizonDays)
-    await predictionLogModel.create({
+    const doc = {
       symbol: prediction.symbol,
       direction: prediction.direction,
       confidence: prediction.confidence,
@@ -158,13 +167,23 @@ async function logPrediction(prediction, horizonDays) {
       horizonDays,
       targetDate,
       model: prediction.model || 'unknown',
-      releaseId: prediction.releaseId || activeReleaseCached() || 'unreleased',
+      releaseId,
       modelVersion: prediction.model || 'unknown',
-      provenance: prediction.provenance || (prediction.trained ? 'trained' : 'heuristic'),
+      provenance: prediction.provenance === 'trained-onnx' || prediction.trained ? 'trained' : (prediction.provenance || 'heuristic'),
       status: 'pending',
+      shadow: !!shadow,
+      sessionKey,
+      predictedQuantiles: prediction.predictedQuantiles || undefined,
+      conformalQ: Number.isFinite(prediction.conformalQ) ? prediction.conformalQ : null,
+      temperature: Number.isFinite(prediction.temperature) ? prediction.temperature : null,
       asOf: prediction.asOf || null,
       priceProvenance: 'quote-cache'
-    })
+    }
+    await predictionLogModel.updateOne(
+      { sessionKey, shadow: !!shadow },
+      { $setOnInsert: doc },
+      { upsert: true }
+    )
   } catch (error) {
     console.error('[ML] prediction log write failed:', error.message)
   }
@@ -177,25 +196,66 @@ async function logPrediction(prediction, horizonDays) {
 mlApp.get('/model-status', async (req, res, next) => {
   try {
     const horizons = [1, 2, 3, 4, 5]
+    const manifest = activeReleaseManifest()
+    const releaseId = manifest?.release_id || activeReleaseCached()
+    const schema = manifest?.feature_schema || 'features-v1.0'
+    const alphaVerified = manifest?.alpha_verified === true
     const perHorizon = {}
-    for (const h of horizons) perHorizon[h] = await getModelStatus(h)
-    const verification = verifyInstalled()
+    for (const h of horizons) {
+      perHorizon[h] = schema === 'features-v3.0' ? await getV3ModelStatus(h) : await getModelStatus(h)
+    }
+    const verification = verifyInstalled(releaseId)
     const trainedHorizons = horizons.filter((h) => perHorizon[h]?.ok)
+    const isV3 = schema === 'features-v3.0'
+    const runtime = checkRuntime()
+    const holdoutMetrics = manifest?.holdout_metrics
+      ? horizons.reduce((acc, h) => {
+          const key = `${h}d`
+          const metrics = manifest.holdout_metrics[key]
+          if (!metrics) return acc
+          const art = manifest.artifacts?.[`h${h}`] || {}
+          acc[key] = {
+            ...metrics,
+            winner: art.winner || null,
+            modelId: art.model_id || null,
+            temperature: art.temperature ?? null,
+            conformalQ: art.conformal_q ?? null
+          }
+          return acc
+        }, {})
+      : null
+
     return res.status(200).json({
-      releaseId: activeReleaseCached(),
+      releaseId,
       approved: verification.ok,
+      promoteEligible: manifest?.promote_eligible === true || verification.ok,
+      alphaVerified,
+      calibrated: isV3,
+      canonicalPresent: trainedHorizons.length === horizons.length,
       trainedHorizons,
       heuristicFallback: trainedHorizons.length < horizons.length ? 'active' : 'standby',
-      featureSchema: 'features-v1.0',
-      classOrder: ['DOWN', 'NEUTRAL', 'UP'],
-      predictionType: 'direction-classifier',
-      limitations: [
-        'Sealed-test accuracy at or below majority baselines; no predictive edge demonstrated.',
-        'Confidence values are raw classifier scores, not calibrated success rates.',
-        'Price targets and ranges are heuristic display projections, not trained forecasts.'
-      ],
+      inferenceBackend: runtime.ortOk && trainedHorizons.length === horizons.length
+        ? 'onnxruntime-node'
+        : 'heuristic-fallback',
+      featureSchema: schema,
+      featureCount: Array.isArray(manifest?.feature_columns) ? manifest.feature_columns.length : null,
+      sourceExperiment: manifest?.source_experiment || null,
+      holdoutWindow: manifest?.holdout_window || null,
+      holdoutMetrics,
+      classOrder: manifest?.class_order || ['DOWN', 'NEUTRAL', 'UP'],
+      predictionType: isV3 ? 'calibrated-direction-and-conformal-band' : 'direction-classifier',
+      limitations: isV3
+        ? [
+            'Probabilities are temperature + logit-bias calibrated and beat majority/heuristic log-loss across 1–5d holdouts.',
+            'Autonomous BUY/SELL automation remains guarded (alphaVerified=false) unless Tier-2 utility CIs are proven positive.'
+          ]
+        : [
+            'Sealed-test accuracy at or below majority baselines; no predictive edge demonstrated.',
+            'Confidence values are raw classifier scores, not calibrated success rates.',
+            'Price targets and ranges are heuristic display projections, not trained forecasts.'
+          ],
       horizons: perHorizon,
-      runtime: checkRuntime()
+      runtime
     })
   } catch (err) {
     next(err)
@@ -320,6 +380,7 @@ mlApp.post('/automation', async (req, res, next) => {
     const direction = ['UP', 'DOWN', 'ANY'].includes(req.body.direction) ? req.body.direction : 'ANY'
     const confidenceThreshold = normalizeThreshold(req.body.confidenceThreshold)
     const quantity = clampInt(req.body.quantity, 1, 10000, 1)
+    const horizonDays = clampInt(req.body.horizonDays, 1, 5, 1)
     const cooldownMinutes = clampInt(req.body.cooldownMinutes, 5, 10080, 60)
     const budgetPerTrade = clampNumber(req.body.budgetPerTrade, 0, 1000000, 0)
     const percentToSell = clampNumber(req.body.percentToSell, 0, 100, 0)
@@ -351,6 +412,7 @@ mlApp.post('/automation', async (req, res, next) => {
             direction,
             confidenceThreshold,
             quantity,
+            horizonDays,
             cooldownMinutes,
             budgetPerTrade,
             percentToSell,
@@ -382,6 +444,7 @@ mlApp.patch('/automation/:symbol', async (req, res, next) => {
       updates.confidenceThreshold = normalizeThreshold(req.body.confidenceThreshold)
     }
     if (req.body.quantity !== undefined) updates.quantity = clampInt(req.body.quantity, 1, 10000, 1)
+    if (req.body.horizonDays !== undefined) updates.horizonDays = clampInt(req.body.horizonDays, 1, 5, 1)
     if (req.body.cooldownMinutes !== undefined) {
       updates.cooldownMinutes = clampInt(req.body.cooldownMinutes, 5, 10080, 60)
     }
@@ -472,52 +535,51 @@ mlApp.patch('/alerts/:id/read', async (req, res, next) => {
 
 // Prediction accuracy (authenticated; logs are global model telemetry).
 mlApp.use('/accuracy', verifyToken('USER'))
+const buildAccuracyFilter = (req, extra = {}) => {
+  const query = { ...extra }
+  if (req.query.includeShadow !== 'true') {
+    query.shadow = { $ne: true }
+  }
+  const horizon = Number.parseInt(req.query.horizon, 10)
+  if (Number.isInteger(horizon) && horizon >= 1 && horizon <= 5) {
+    query.horizonDays = horizon
+  }
+  if (typeof req.query.provenance === 'string' && ['trained', 'heuristic', 'experimental', 'legacy', 'unknown'].includes(req.query.provenance)) {
+    query.provenance = req.query.provenance
+  }
+  if (typeof req.query.releaseId === 'string' && req.query.releaseId.trim()) {
+    query.releaseId = req.query.releaseId.trim().slice(0, 80)
+  }
+  return query
+}
+
 const accuracySummary = async (query, limit = 30) => {
-  const logs = await predictionLogModel.find({ ...query, resolvedAt: { $ne: null } }).sort({ resolvedAt: -1 }).limit(limit).lean()
-  if (logs.length < 10) return { insufficientData: true, resolved: logs.length, predictions: logs }
-  const correct = logs.filter((l) => l.wasCorrect).length
-  const byDirection = {}
-  for (const direction of ['UP', 'DOWN', 'NEUTRAL']) {
-    const rows = logs.filter((l) => l.direction === direction)
-    byDirection[direction] = { total: rows.length, correct: rows.filter((l) => l.wasCorrect).length, precision: rows.length ? rows.filter((l) => l.wasCorrect).length / rows.length : null }
-  }
-  const byModel = {}
-  for (const log of logs) {
-    const m = log.model || 'unknown'
-    byModel[m] = byModel[m] || { total: 0, correct: 0 }
-    byModel[m].total += 1
-    if (log.wasCorrect) byModel[m].correct += 1
-  }
-  for (const m of Object.keys(byModel)) byModel[m].accuracy = byModel[m].total ? byModel[m].correct / byModel[m].total : null
-  // Phase 1.6: per-release breakdown so cross-version aggregation cannot
-  // misattribute old heuristic outcomes to the current trained bundle.
-  // Logs without a releaseId predate provenance tracking (legacy/unknown).
-  const byRelease = {}
-  for (const log of logs) {
-    const r = log.releaseId || 'legacy/unknown'
-    byRelease[r] = byRelease[r] || { total: 0, correct: 0 }
-    byRelease[r].total += 1
-    if (log.wasCorrect) byRelease[r].correct += 1
-  }
-  for (const r of Object.keys(byRelease)) byRelease[r].accuracy = byRelease[r].total ? byRelease[r].correct / byRelease[r].total : null
-  const buckets = Array.from({ length: 10 }, (_, bucket) => {
-    const rows = logs.filter((l) => Math.min(9, Math.floor(l.confidence * 10)) === bucket)
-    return { bucket, confidence: `${bucket * 10}-${bucket * 10 + 10}%`, total: rows.length, hitRate: rows.length ? rows.filter((l) => l.wasCorrect).length / rows.length : null }
-  })
-  return { insufficientData: false, accuracy: correct / logs.length, total: logs.length, correct, byDirection, byModel, byRelease, calibration: buckets, predictions: logs }
+  const logs = await predictionLogModel
+    .find({ ...query, resolvedAt: { $ne: null } })
+    .sort({ resolvedAt: -1 })
+    .limit(limit)
+    .lean()
+  const summary = summarizeAccuracyLogs(logs)
+  return { ...summary, drift: computeDriftStatus(logs) }
 }
 
 mlApp.get('/accuracy/:symbol', async (req, res, next) => {
   try {
     if (isDemoAccuracyEnabled()) return res.json(demoAccuracy)
-    return res.json(await accuracySummary({ symbol: req.params.symbol.toUpperCase() }, Math.min(100, Math.max(1, Number(req.query.limit) || 30))))
+    const symbol = req.params.symbol?.toUpperCase()?.trim()
+    if (!isValidSymbol(symbol)) {
+      return res.status(400).json({ message: 'Invalid stock symbol' })
+    }
+    const query = buildAccuracyFilter(req, { symbol })
+    return res.json(await accuracySummary(query, Math.min(100, Math.max(1, Number(req.query.limit) || 30))))
   } catch (e) { next(e) }
 })
 mlApp.get('/accuracy', async (req, res, next) => {
   try {
     if (isDemoAccuracyEnabled()) return res.json(demoAccuracy)
-    const logs = await predictionLogModel.find({ resolvedAt: { $ne: null } }).sort({ resolvedAt: -1 }).limit(1000).lean()
-    const summary = await accuracySummary({}, 1000)
+    const query = buildAccuracyFilter(req)
+    const summary = await accuracySummary(query, 1000)
+    const logs = summary.predictions || []
     let streak = 0; let streakType = null
     for (const log of logs) { const type = log.wasCorrect ? 'win' : 'loss'; if (!streakType) streakType = type; if (type !== streakType) break; streak += 1 }
     return res.json({ ...summary, currentStreak: streak, streakType })

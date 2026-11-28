@@ -5,7 +5,9 @@ import Topbar from './Topbar'
 import { MobileDrawer, MobileBottomNav } from './MobileNav'
 import CommandPalette from './CommandPalette'
 import TradeModal from './TradeModal'
+import ChatDrawer from '../chat/ChatDrawer'
 import { ShellContext } from './ShellContext'
+import { CHATBOT_ENABLED } from '../../lib/featureFlags'
 import { useTrade } from '../../store/tradeStore'
 
 const ROUTE_TITLES = {
@@ -33,6 +35,8 @@ export default function AppShell({ children }) {
   const [tradeModalStock, setTradeModalStock] = useState(null)
   const [tradeModalSide, setTradeModalSide] = useState('BUY')
   const [tradeOpen, setTradeOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatSymbol, setChatSymbol] = useState(null)
   const mainRef = useRef(null)
   const { pathname } = useLocation()
 
@@ -105,8 +109,14 @@ export default function AppShell({ children }) {
     setIsCommandOpen(true)
   }
 
+  const openChatDrawer = (symbol = null) => {
+    if (!CHATBOT_ENABLED) return
+    setChatSymbol(typeof symbol === 'string' && symbol.trim() ? symbol.trim().toUpperCase() : null)
+    setChatOpen(true)
+  }
+
   return (
-    <ShellContext.Provider value={{ openTradeModal, openCommandPalette }}>
+    <ShellContext.Provider value={{ openTradeModal, openCommandPalette, openChatDrawer }}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-[var(--ivory)] focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-[#0B0C0E]"
@@ -124,6 +134,7 @@ export default function AppShell({ children }) {
         <MobileDrawer
           isOpen={isMobileDrawerOpen}
           onClose={() => setIsMobileDrawerOpen(false)}
+          onOpenChat={() => openChatDrawer()}
         />
 
         {/* Main Content Area */}
@@ -132,6 +143,7 @@ export default function AppShell({ children }) {
           <Topbar
             onOpenCommand={() => setIsCommandOpen(true)}
             onOpenTrade={() => openTradeModal()}
+            onOpenChat={() => openChatDrawer()}
             onToggleMobileNav={() => setIsMobileDrawerOpen(true)}
           />
 
@@ -149,6 +161,7 @@ export default function AppShell({ children }) {
           isOpen={isCommandOpen}
           onClose={() => setIsCommandOpen(false)}
           onOpenTrade={(stock) => openTradeModal(stock, 'BUY')}
+          onOpenChat={() => openChatDrawer()}
         />
 
         {/* Global Trade Sheet */}
@@ -158,6 +171,16 @@ export default function AppShell({ children }) {
             defaultSide={tradeModalSide}
             isOpen={tradeOpen}
             onClose={closeTradeModal}
+          />
+        )}
+
+        {/* Grounded AI Copilot Sheet */}
+        {CHATBOT_ENABLED && (
+          <ChatDrawer
+            open={chatOpen}
+            onClose={() => setChatOpen(false)}
+            contextSymbol={chatSymbol}
+            onOpenTrade={openTradeModal}
           />
         )}
       </div>

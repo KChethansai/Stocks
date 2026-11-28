@@ -7,10 +7,10 @@ A full-stack MERN paper trading simulator that lets users practice stock trading
 ## Features
 
 - **Real-Time Stock Data** — 30 major US stocks synced via `yahoo-finance2` across Technology, Healthcare, Finance, Energy, and more
-- **Paper Trading** — Buy and sell stocks with virtual balance; trades are atomic (MongoDB transactions on Atlas, per-user serialized queue otherwise)
-- **ML Price Predictions** — Next-day direction/confidence for every symbol. Python (XGBoost → ONNX) training pipeline with an always-on JS fallback predictor (`Backend/ml/`)
-- **Accuracy Tracking** — Cron-driven resolution of past predictions (`ACCURACY_RESOLVE_CRON`) plus a live accuracy dashboard
-- **Automated Trading** — Run paper-trading strategies on a schedule (`AUTOMATION_INTERVAL_CRON`, per-day trade cap configurable)
+- **Calibrated ML Forecasts (V3.1)** — 1–5 trading-session ONNX direction + split-conformal 80% quantile price interval pipeline (`v3-calibrated-20261127-01`) with recent-window logit calibration, warm-cache inference, and pure-JS fallback (`Backend/ml/`)
+- **Accuracy & Drift Monitoring** — ET-scheduled resolution (`ACCURACY_RESOLVE_CRON`), ECE calibration, horizon/source filters (`/accuracy`), and automated drift protection (`MODEL_DRIFT_GUARD`)
+- **Automated Paper Trading** — Cron strategies (`AUTOMATION_INTERVAL_CRON`) guarded fail-closed on `alphaVerified=false` (`ALPHA_UNVERIFIED`) so calibrated uncertainty alerts can notify without unverified autonomous trades
+- **Grounded AI Copilot** — Read-only right-hand slide-over assistant (`/chat-api`, `ChatDrawer`) grounded in live quotes, holdings, ML forecasts/conformal intervals, and Yahoo headlines, supporting `gemini-4-hydrogen`, OpenAI-compatible providers (`deepseek-flash`), or deterministic tool-only fallback when `LLM_API_KEY` is unset
 - **Price Alerts** — Get notified when a symbol crosses a target price
 - **Portfolio Tracking** — Holdings, average cost, P&L, and portfolio value with a real equity curve
 - **Transaction History** — Full log of every buy/sell with CSV export
@@ -63,8 +63,11 @@ Stocks/
 │   │   ├── StockAPI.js         # Stock listing, sync & OHLC history
 │   │   ├── TradeAPI.js         # Buy/sell, portfolio, transactions
 │   │   ├── MarketAPI.js        # Market summary, gainers & losers
-│   │   └── MlAPI.js            # Predictions, automation, alerts, accuracy
+│   │   ├── MlAPI.js            # Predictions, automation, alerts, accuracy
+│   │   ├── PriceAlertAPI.js    # Price threshold alert rules
+│   │   └── ChatAPI.js          # Grounded Copilot messaging & sessions
 │   ├── config/
+│   │   ├── cache.js            # Bounded LRU TTL cache
 │   │   ├── cloudinary.js       # Cloudinary setup
 │   │   ├── env.js              # Environment variable validation
 │   │   ├── multer.js           # File upload config
@@ -74,14 +77,17 @@ Stocks/
 │   ├── middlewares/
 │   │   └── verifyToken.js      # JWT HOF middleware
 │   ├── ml/
-│   │   ├── features.js         # Feature engineering for predictions
-│   │   ├── predictor.js        # JS fallback predictor
-│   │   ├── trainedPredictor.js # ONNX model loader (optional)
-│   │   ├── accuracyResolver.js # Cron resolution of past predictions
-│   │   ├── automationJob.js    # Scheduled paper-trading strategies
-│   │   ├── history.js          # Historical price featurization
-│   │   ├── selfcheck.js        # Model health checks
-│   │   └── python/             # XGBoost → ONNX training pipeline
+│   │   ├── features.js         # V1 technical features
+│   │   ├── featuresV3.js       # V3 28-35 parity-locked features
+│   │   ├── predictor.js        # Manifest-driven predictor + JS fallback
+│   │   ├── trainedPredictor.js # V1 ONNX model loader
+│   │   ├── trainedPredictorV3.js # V3 calibrated + conformal ONNX loader
+│   │   ├── modelRelease.js     # SHA-256 release fetch/verify/install/rollback
+│   │   ├── accuracyResolver.js # Cron resolution + rolling drift monitor
+│   │   ├── automationJob.js    # Guarded scheduled paper-trading & cache warmup
+│   │   ├── history.js          # Budgeted OHLCV history & split guard
+│   │   ├── releases/           # Committed manifests + active.json pointer
+│   │   └── python/             # Walk-forward V3.1 calibration, ablation & ONNX export
 │   ├── models/
 │   │   ├── UserModel.js
 │   │   ├── StockModel.js
@@ -90,9 +96,15 @@ Stocks/
 │   │   ├── TransactionModel.js
 │   │   ├── HistoryModel.js
 │   │   ├── AlertModel.js
+│   │   ├── PriceAlertModel.js
 │   │   ├── AutomationRuleModel.js
+│   │   ├── ChatSessionModel.js
 │   │   └── PredictionLogModel.js
 │   ├── services/
+│   │   ├── chatTools.js        # Read-only Copilot tools & <untrusted_news_data> wrapping
+│   │   ├── llmClient.js        # gemini-4-hydrogen & openai-compatible fetch adapter
+│   │   ├── chatService.js      # Copilot orchestrator + deterministic fallback
+│   │   ├── chatBudget.js       # Daily quota & single-concurrency guard
 │   │   └── tradeService.js     # Atomic buy/sell engine
 │   ├── server.js
 │   ├── package.json
@@ -208,8 +220,13 @@ npm run tokens:check    # design-token gate (JSX + CSS), must print clean
 npm run test:unit       # history-cache policy unit tests (node --test)
 npm run build && npm run preview
 cd ../Backend
-npm run test:unit       # toProviderTime + seed-guard + seed failure-branch tests
-node scripts/verifyPhase0.js   # 13/13 gates; see warning below
+npm test                # heuristic selfcheck + V1 JS/Python parity
+npm run test:phase16    # release verification, V3.1 ONNX contracts, automation guards
+npm run test:unit       # backend unit + ChatAPI security suites (node --test)
+node ml/modelRelease.js verify   # verifies active release (v3-calibrated-20261127-01)
+node scripts/verifyPhase0.js     # DB transaction & idempotency gates (test DB only)
+# One-shot isolated DB + headless Chromium verification helper:
+# ./scripts/verify-live.sh "<TEST_DB_URL>"
 ```
 
 ### 5. Tests — Regression vs Live-Provider
@@ -297,16 +314,26 @@ real credentials or database URLs belong in logs or committed artifacts.
 ### ML (`/ml-api`)
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| GET | `/predict/:symbol` | — | Next-day price prediction |
-| GET | `/predict` | — | Predictions for all symbols |
+| GET | `/model-status` | — | Active release schema, `alphaVerified`, per-horizon load state |
+| GET | `/predict/:symbol` | — | Calibrated direction, conformal 80% price band, `signalStrength`, provenance |
+| GET | `/predict` | — | Predictions for multiple symbols |
 | GET | `/automation` | ✅ | List automation rules |
-| POST | `/automation` | ✅ | Create an automation rule |
+| POST | `/automation` | ✅ | Create/upsert an automation rule |
+| PATCH | `/automation/:symbol` | ✅ | Update an automation rule (`enabled`, `horizonDays`, sizing) |
 | DELETE | `/automation/:symbol` | ✅ | Remove an automation rule |
 | GET | `/alerts` | ✅ | List price alerts (unread by default, `?includeRead=true`) |
 | PATCH | `/alerts/:id/read` | ✅ | Mark an alert as read |
-| GET | `/accuracy/:symbol?limit=` | ✅ | Prediction accuracy for a symbol |
-| GET | `/accuracy` | ✅ | Global accuracy summary |
-| POST | `/accuracy/resolve-now` | ✅ | Force-resolve outstanding predictions |
+| GET | `/accuracy/:symbol?limit=` | ✅ | Prediction accuracy for a symbol (supports `?horizon=&provenance=`) |
+| GET | `/accuracy` | ✅ | Global accuracy, ECE calibration & rolling drift summary |
+| POST | `/accuracy/resolve-now` | ✅ | Force-resolve outstanding predictions (non-prod only) |
+
+### Copilot (`/chat-api`)
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| POST | `/message` | ✅ | Grounded Copilot turn (LLM tool loop or deterministic tool fallback) |
+| GET | `/sessions` | ✅ | List signed-in user's recent Copilot sessions (max 20) |
+| GET | `/sessions/:id` | ✅ | Fetch a single owned Copilot session (`userId` scoped) |
+| DELETE | `/sessions/:id` | ✅ | Delete an owned Copilot session |
 
 ### Market (`/market-api`)
 | Method | Endpoint | Auth | Description |
@@ -325,10 +352,14 @@ real credentials or database URLs belong in logs or committed artifacts.
 ### Backend — Render
 
 1. Create a new **Web Service** on [Render](https://render.com)
-2. Set **Build Command**: `npm install`
+2. Set **Build Command** (fail-closed verified ONNX release download):
+   `npm ci && node ml/modelRelease.js fetch <RELEASE_TARBALL_URL> <SHA256> && node ml/modelRelease.js verify`
+   (Local packaged tarball: `Backend/ml/dist/marketforge-v3-calibrated-20261127-01.tar.gz`)
 3. Set **Start Command**: `node server.js`
-4. Add all environment variables from `.env.example` under **Environment**
+4. Add all environment variables from `.env.example` under **Environment** (leave `LLM_API_KEY` blank for deterministic tool-only Copilot fallback, or configure Gemini `gemini-4-hydrogen` / OpenAI-compatible `deepseek-flash`).
 5. Set `NODE_ENV=production`
+
+To roll back cleanly from `v3-calibrated-20261127-01` to `canonical-20261009-01`, point `Backend/ml/releases/active.json` back to `canonical-20261009-01`, install/fetch the canonical bundle (or run `npm run release:rollback`), and verify via `node ml/modelRelease.js verify`.
 
 ### Frontend — Vercel
 
@@ -358,11 +389,8 @@ downtime, rollback-safe:
 - `Stock`: `source` (default `'unverified'`), `asOf`/`providerTime`/
   `lastVerifiedAt` (default `null`), `stale` (default `false`).
 - `Order`/`Transaction`: `idempotencyKey` (default `undefined`, indexed).
-- `PredictionLog`: `model`/`releaseId`/`modelVersion`/`provenance`/`status`/
-  `resolutionReason`/`asOf`/`priceProvenance` (defaults `null`/`'unknown'`;
-  pre-existing rows read back as legacy/unknown, never relabeled).
-- New collection `idempotencyKey` with unique `(userId, key)` index and a
-  24h TTL (`expireAfterSeconds`) — replay windows self-clean.
+- `PredictionLog`: `model`/`releaseId`/`modelVersion`/`provenance`/`status`/`shadow`/`sessionKey`/`predictedQuantiles`/`conformalQ`/`temperature`/`resolutionReason`/`asOf`/`priceProvenance` (optional defaults; pre-existing rows never relabeled).
+- New collections `idempotencyKey` (24h TTL) and `chatSession` (`userId`-scoped, max 30 messages/session, 7-day TTL on `expiresAt`).
 - New indexes (`Order`/`Transaction` user+symbol+createdAt,
   `PredictionLog` status/releaseId composites, `Alert`/`PriceAlert`/
   `AutomationRule` compounds) are created automatically by Mongoose on
@@ -424,13 +452,24 @@ After deploying both, update `CLIENT_URLS` in your Render backend env to include
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
 | `GOOGLE_CLIENT_ID` | Google OAuth 2.0 client ID |
 | `AUTOMATION_INTERVAL_CRON` | Cron schedule for automation jobs (default: `*/15 * * * *`) |
-| `ACCURACY_RESOLVE_CRON` | Cron schedule for accuracy resolution (default: `30 21 * * 1-5`) |
+| `ACCURACY_RESOLVE_CRON` | ET cron schedule for accuracy resolution (default: `30 16 * * 1-5`) |
+| `CONTEXT_WARM_CRON` | ET post-close cron schedule for V3 context warmup (default: `15 16 * * 1-5`) |
 | `MAX_AUTOMATION_TRADES_PER_DAY` | Daily cap for automated trades per user |
 | `ML_DEMO_MODE` | **Never `true` in production** — demo accuracy is force-disabled when `NODE_ENV=production`, but leave it unset to avoid confusion |
 | `ML_AUTOMATION_ALLOW_HEURISTIC` | Opt-in to allow BUY/SELL on heuristic fallback (default blocked) |
 | `ML_AUTOMATION_ALLOW_EXPERIMENTAL` | Opt-in to allow BUY/SELL on experimental v2 models (default blocked) |
+| `ML_AUTOMATION_ALLOW_UNVERIFIED_ALPHA` | Opt-in to allow BUY/SELL when release `alphaVerified=false` (default blocked) |
+| `ML_AUTOMATION_IGNORE_DRIFT` | Emergency bypass for `MODEL_DRIFT_GUARD` (default blocked) |
+| `ML_SHADOW_DIR` | Optional unpromoted shadow V3 ONNX directory for background telemetry |
 | `ML_QUOTE_MAX_AGE_MINUTES` | Quote freshness for prediction-driven trades (default 5760 = 4 days) |
 | `ACCURACY_UNRESOLVABLE_AFTER_DAYS` | Zero-candle logs older than this are marked unresolvable (default 30) |
+| `LLM_PROVIDER` | Copilot provider: `openai-compatible` or `gemini` |
+| `LLM_BASE_URL` | Provider API base URL |
+| `LLM_API_KEY` | Provider key (omit for deterministic tool-only fallback) |
+| `LLM_MODEL` | e.g. `deepseek-chat`, `deepseek-flash`, or `gemini-4-hydrogen` |
+| `LLM_THINKING_LEVEL` | Gemini thinking budget (`minimal`, `low`, `medium`, `high`; default `low`) |
+| `CHAT_DAILY_MAX_TURNS` | Per-user daily Copilot turn limit (default 40) |
+| `CHAT_RATE_LIMIT_MAX` | 15-minute route rate limit for `POST /chat-api/message` (default 30) |
 | `AUTH_RATE_LIMIT_MAX` | Test-only escape hatch for the isolated audit backend (production default 20) — never raise in production |
 
 > Production cookies require `COOKIE_SAME_SITE=none` **plus HTTPS**; the

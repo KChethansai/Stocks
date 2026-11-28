@@ -74,6 +74,10 @@ const stockSchema = new Schema(
     stale: {
       type: Boolean,
       default: false
+    },
+    providerUnavailableAt: {
+      type: Date,
+      default: null
     }
   },
   { timestamps: true, versionKey: false, strict: 'throw' }

@@ -11,6 +11,7 @@ import {
   TrendingUp,
   PieChart,
   ShieldCheck,
+  Sparkles,
   X
 } from 'lucide-react'
 import { useTrade } from '../store/tradeStore'
@@ -31,6 +32,7 @@ import { ShinyText } from './reactbits/ShinyText'
 import { Button } from './ui/Button'
 import Reveal from './ui/Reveal'
 import { QuantityStepper } from './ui/QuantityStepper'
+import { CHATBOT_ENABLED } from '../lib/featureFlags'
 
 class PortfolioErrorBoundary extends Component {
   constructor(props) {
@@ -68,7 +70,7 @@ class PortfolioErrorBoundary extends Component {
 
 function PortfolioContent() {
   const navigate = useNavigate()
-  const { openTradeModal } = useShell()
+  const { openTradeModal, openChatDrawer } = useShell()
   const {
     portfolio,
     transactions,
@@ -264,7 +266,17 @@ function PortfolioContent() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {CHATBOT_ENABLED && (
+            <button
+              type="button"
+              onClick={() => openChatDrawer()}
+              className="px-4 py-2 bg-[#111316] border border-[var(--brass)]/35 hover:bg-[#181B1F] text-[var(--ivory)] rounded-xl text-xs font-mono font-medium transition flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--brass)]" strokeWidth={1.75} aria-hidden="true" />
+              <span>Ask Copilot</span>
+            </button>
+          )}
           <button
             onClick={handleExport}
             className="px-4 py-2 bg-[#111316] border border-white/8 hover:bg-[#181B1F] text-[var(--ivory)] rounded-xl text-xs font-mono font-medium transition flex items-center gap-2 cursor-pointer shadow-sm hover:border-white/20"

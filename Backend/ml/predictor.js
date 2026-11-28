@@ -1,6 +1,7 @@
 import { computeFeatures, loadFeatures, DEFAULT_LOOKBACK, MIN_CANDLES } from './features.js'
 import { scoreWithTrained } from './trainedPredictor.js'
-import { activeReleaseId, FEATURE_SCHEMA } from './modelRelease.js'
+import { scoreWithV3 } from './trainedPredictorV3.js'
+import { activeReleaseId, activeAlphaVerified, activeFeatureSchema, FEATURE_SCHEMA } from './modelRelease.js'
 
 /**
  * Composite technical scoring model — pure JavaScript, no Python, no training step.
@@ -56,9 +57,19 @@ const rsiSignal = (rsi14) => {
  * never contradict the trained direction. Returns the base unchanged when no
  * model bundle is available or inference fails (explicit heuristic fallback).
  */
-async function overlayTrained(base, features, horizon) {
+async function overlayTrained(base, features, horizon, symbol = '', options = {}) {
   try {
-    const trained = await scoreWithTrained(features, { horizon })
+    let trained = null
+    if (activeFeatureSchema() === 'features-v3.0' && (symbol || options.v3Context)) {
+      trained = await scoreWithV3(symbol || 'AAPL', {
+        horizon,
+        modelDir: options.v3ModelDir,
+        v3Context: options.v3Context
+      })
+    }
+    if (!trained) {
+      trained = await scoreWithTrained(features, { horizon })
+    }
     if (trained && trained.direction && Number.isFinite(trained.confidence)) {
       const out = {
         ...base,
@@ -68,16 +79,32 @@ async function overlayTrained(base, features, horizon) {
         model: trained.model,
         modelHorizon: trained.horizon,
         trained: true,
-        // Phase 1.6 provenance: this direction came from the approved ONNX
-        // bundle. Price/range remain heuristic display projections (see below).
+        calibrated: !!trained.calibrated,
+        alphaVerified: trained.alphaVerified === true,
         provenance: 'trained-onnx',
         predictionType: 'direction-classifier',
         releaseId: trained.releaseId || activeReleaseId(),
         featureSchema: trained.featureSchema || FEATURE_SCHEMA,
-        confidenceNote: 'Raw classifier score, not a calibrated success rate.'
+        confidenceNote: trained.calibrated
+          ? `Temperature + logit-bias calibrated probability (${trained.alphaVerified ? 'alpha verified' : 'alphaVerified=false — autonomous trading guarded'}).`
+          : 'Raw classifier score, not a calibrated success rate.'
+      }
+      if (trained.calibratedProbs) out.calibratedProbs = trained.calibratedProbs
+      if (trained.signalStrength) out.signalStrength = trained.signalStrength
+      if (trained.predictedQuantiles) {
+        out.predictedQuantiles = trained.predictedQuantiles
+        out.conformalQ = trained.conformalQ
+        out.temperature = trained.temperature
+        out.logitBias = trained.logitBias
+      }
+      if (Number.isFinite(trained.predictedPrice) && trained.predictedRange) {
+        out.predictedPrice = trained.predictedPrice
+        out.predictedRange = trained.predictedRange
+        out.priceRange = trained.predictedRange
+        out.expectedChangePct = trained.expectedChangePct
+        if (trained.priceProjection) out.priceProjection = trained.priceProjection
       }
       // Re-anchor price/target so direction and predictedPrice never contradict
-      // (heuristic price was fit for the heuristic direction, not the trained one).
       if (out.ok && Number.isFinite(out.currentPrice) && Number.isFinite(out.predictedPrice)) {
         if (trained.direction === 'UP' && out.predictedPrice < out.currentPrice) {
           out.predictedPrice = out.currentPrice
@@ -96,7 +123,7 @@ async function overlayTrained(base, features, horizon) {
       }
       return out
     }
-  } catch (err) {
+  } catch {
     // heuristic result already populated — trained is purely additive
   }
   return base
@@ -305,7 +332,12 @@ export function scoreFeatures(features, options = {}) {
     signalsTotal: primary.length,
     releaseId: activeReleaseId(),
     featureSchema: FEATURE_SCHEMA,
+    alphaVerified: activeAlphaVerified(),
     confidenceNote: 'Heuristic agreement score, not a calibrated success rate.',
+    signalStrength: {
+      margin: Number(Math.abs(composite).toFixed(4)),
+      tier: Math.abs(composite) >= 0.35 ? 'ACTIONABLE' : Math.abs(composite) >= 0.15 ? 'WEAK' : 'ABSTAIN'
+    },
     explainability: {
       summary,
       factors,
@@ -349,7 +381,7 @@ export async function predictFromCandlesAsync(candles, options = {}) {
   const horizon = options.horizon ?? options.horizonDays ?? 1
   const features = computeFeatures(candles, { lookback: options.lookback || DEFAULT_LOOKBACK })
   const base = scoreFeatures(features, { horizon })
-  return overlayTrained(base, features, horizon)
+  return overlayTrained(base, features, horizon, options.symbol || '', options)
 }
 
 /**
@@ -365,7 +397,15 @@ export async function predict(symbol, options = {}) {
     const horizon = options.horizon ?? 1
     const features = await loadFeatures(ticker, { lookback: options.lookback || DEFAULT_LOOKBACK })
     const base = scoreFeatures(features, { horizon })
-    const predicted = await overlayTrained(base, features, horizon)
+    const predicted = await overlayTrained(base, features, horizon, ticker, options)
+    // Non-blocking optional V3 shadow scoring (fires only if ML_SHADOW_DIR is configured)
+    if (process.env.ML_SHADOW_DIR && typeof options.onShadow === 'function') {
+      void scoreWithV3(ticker, { horizon, modelDir: process.env.ML_SHADOW_DIR })
+        .then((shadow) => {
+          if (shadow) options.onShadow(shadow)
+        })
+        .catch(() => {})
+    }
     return { symbol: ticker, ...predicted }
   } catch (err) {
     console.error(`[ML] predict(${ticker}) failed:`, err.message)

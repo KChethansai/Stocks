@@ -168,6 +168,11 @@ Backend/ml/*.log
 # and GET /ml-api accuracy reports byModel — no silent degradation.
 Backend/ml/models/*-20*.onnx
 Backend/ml/models/*-20*.meta.json
+Backend/ml/models/*.onnx
+Backend/ml/models/*.meta.json
+Backend/ml/models/.backup-*/
+Backend/ml/dist/
+Backend/ml/releases/*.tar.gz*
 .archify/
 *.parquet
 .arena

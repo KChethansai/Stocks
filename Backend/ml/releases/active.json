@@ -1,0 +1,6 @@
+{
+  "release_id": "v3-calibrated-20261127-01",
+  "fallback_release_id": "canonical-20261009-01",
+  "shadow_release_id": null,
+  "notes": "Active Tier-1 calibrated V3.1 release (alpha_verified=false; BUY/SELL automation guarded)."
+}

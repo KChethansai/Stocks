@@ -4,8 +4,11 @@ import { alertModel } from '../models/AlertModel.js'
 import { stockModel } from '../models/StockModel.js'
 import { transactionModel } from '../models/TransactionModel.js'
 import { portfolioModel } from '../models/PortfolioModel.js'
+import { predictionLogModel } from '../models/PredictionLogModel.js'
 import { executePaperTrade } from '../services/tradeService.js'
 import { predict } from './predictor.js'
+import { computeDriftStatus } from './accuracyResolver.js'
+import { warmV3ContextCache } from './trainedPredictorV3.js'
 import { EXPERIMENTAL_MODEL_PATTERN } from './modelRelease.js'
 import { predictionEventKey, writeAlertOnce } from '../services/alertDedupe.js'
 
@@ -42,7 +45,7 @@ const quoteMaxAgeMs = () => {
  * Pure ML-signal gate for BUY/SELL rules. ALERT rules always pass (no trade).
  * Exported for failure-injection tests.
  */
-export function evaluateMlGuard(prediction, rule) {
+export function evaluateMlGuard(prediction, rule, driftStatus = null) {
   const isTrade = rule?.action === 'BUY' || rule?.action === 'SELL'
   if (!isTrade) return { ok: true }
   const modelId = String(prediction?.model || '')
@@ -55,6 +58,15 @@ export function evaluateMlGuard(prediction, rule) {
   ) {
     return { ok: false, reason: 'MODEL_UNVERIFIED' }
   }
+  if (
+    prediction?.alphaVerified === false &&
+    process.env.ML_AUTOMATION_ALLOW_UNVERIFIED_ALPHA !== 'true'
+  ) {
+    return { ok: false, reason: 'ALPHA_UNVERIFIED' }
+  }
+  if (driftStatus?.drifted === true && process.env.ML_AUTOMATION_IGNORE_DRIFT !== 'true') {
+    return { ok: false, reason: 'MODEL_DRIFT_GUARD' }
+  }
   return { ok: true }
 }
 
@@ -62,6 +74,9 @@ export function evaluateMlGuard(prediction, rule) {
 export function isQuoteFresh(stock, now = Date.now()) {
   if (!stock || !(stock.price > 0)) return { ok: false, reason: 'PRICE_UNAVAILABLE' }
   const updated = new Date(stock.updatedAt || 0).getTime()
+  if (stock.providerUnavailableAt && new Date(stock.providerUnavailableAt).getTime() >= updated) {
+    return { ok: false, reason: 'PRICE_UNAVAILABLE' }
+  }
   if (!Number.isFinite(updated) || updated <= 0 || now - updated > quoteMaxAgeMs()) {
     return { ok: false, reason: 'QUOTE_STALE' }
   }
@@ -157,6 +172,18 @@ export async function runAutomationPass() {
   const tradeCounts = new Map()
   const now = Date.now()
 
+  let driftStatus = null
+  try {
+    const resolvedSample = await predictionLogModel
+      .find({ resolvedAt: { $ne: null }, shadow: { $ne: true } })
+      .sort({ resolvedAt: -1 })
+      .limit(50)
+      .lean()
+    driftStatus = computeDriftStatus(resolvedSample)
+  } catch {
+    driftStatus = null
+  }
+
   for (const rule of rules) {
     try {
       if (isInCooldown(rule, now)) {
@@ -165,7 +192,8 @@ export async function runAutomationPass() {
         continue
       }
 
-      const prediction = await predict(rule.symbol, { horizon: 1 })
+      const horizon = Math.min(5, Math.max(1, Math.round(Number(rule.horizonDays) || 1)))
+      const prediction = await predict(rule.symbol, { horizon })
 
       if (!prediction.ok) {
         summary.skipped += 1
@@ -182,8 +210,8 @@ export async function runAutomationPass() {
         model: prediction.model || 'unknown'
       }
 
-      // Fail-closed ML boundary: unvalidated signals never reach BUY/SELL.
-      const guard = evaluateMlGuard(prediction, rule)
+      // Fail-closed ML boundary: unvalidated or drifted signals never reach BUY/SELL.
+      const guard = evaluateMlGuard(prediction, rule, driftStatus)
       if (!guard.ok) {
         summary.skipped += 1
         await recordEvaluation(rule._id, guard.reason, { lastPrediction })
@@ -355,8 +383,19 @@ export async function runAutomationPass() {
  * Schedule the automation pass. Interval configurable via `AUTOMATION_INTERVAL_CRON`.
  * `runAutomationPass()` stays safe to call directly for demos.
  */
+export function startContextWarmScheduler() {
+  const schedule = process.env.CONTEXT_WARM_CRON || '15 16 * * 1-5'
+  if (!cron.validate(schedule)) return null
+  return cron.schedule(
+    schedule,
+    () => warmV3ContextCache().catch((err) => console.error('[WarmCache] cron:', err.message)),
+    { timezone: 'America/New_York' }
+  )
+}
+
 export function startAutomationScheduler() {
   const schedule = automationCron()
+  startContextWarmScheduler()
 
   if (!cron.validate(schedule)) {
     console.error(`[Automation] Invalid AUTOMATION_INTERVAL_CRON "${schedule}" — falling back to ${DEFAULT_CRON}`)
