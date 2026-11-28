@@ -15,22 +15,31 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BACKEND_DIR="$ROOT_DIR/Backend"
 FRONTEND_DIR="$ROOT_DIR/Frontend"
 
-# Safety guard: refuse URLs whose database path does not explicitly mark test/pwtest/staging
-if ! echo "$TEST_DB_URL" | grep -qiE '/[^/?]*(test|pwtest|staging)'; then
-  echo "Refusing DB URL that does not target an isolated test database." >&2
-  exit 2
-fi
+# Fail-closed guard using canonical seedGuard (parses only DB path, never credentials/host)
+SEED_CHECK=$(
+  cd "$BACKEND_DIR" && TEST_DB_URL="$TEST_DB_URL" node -e "
+    import('./config/seedGuard.js').then(({ getSeedGuardDecision }) => {
+      const r = getSeedGuardDecision(process.env.TEST_DB_URL, '');
+      if (!r.ok) { console.error(r.reason); process.exit(2); }
+      console.log('Isolated test DB verified:', r.dbName);
+    });
+  "
+)
+echo "$SEED_CHECK"
 
-echo "[1/4] Checking Playwright Chromium installation..."
+echo "[1/5] Checking Playwright Chromium installation..."
 if ! ls -d "$HOME/.cache/ms-playwright/chromium"* >/dev/null 2>&1; then
   echo "Chromium not cached in ~/.cache/ms-playwright; installing via Playwright..."
   (cd "$FRONTEND_DIR" && npx playwright install chromium)
 fi
 
-echo "[2/4] Running Backend Phase 0 isolated DB transaction & idempotency gates..."
+echo "[2/5] Running Backend Phase 0 isolated DB transaction & idempotency gates..."
 (cd "$BACKEND_DIR" && DB_URL="$TEST_DB_URL" node scripts/verifyPhase0.js)
 
-echo "[3/4] Starting isolated Backend (4101) & Frontend (5173)..."
+echo "[3/5] Seeding isolated Playwright test DB universe..."
+(cd "$BACKEND_DIR" && PWTEST_DB_URL="$TEST_DB_URL" node scripts/seedPwTest.js) || true
+
+echo "[4/5] Starting isolated Backend (4101) & Frontend (5173)..."
 BACKEND_PID=""
 FRONTEND_PID=""
 cleanup() {
@@ -45,6 +54,7 @@ trap cleanup EXIT INT TERM
   SECRET_KEY="${SECRET_KEY:-pwtest-secret-key-change-me}" \
   PORT=4101 \
   NODE_ENV=test \
+  ML_DEMO_MODE=false \
   AUTH_RATE_LIMIT_MAX=500 \
   node server.js
 ) >/tmp/mf-verify-backend.log 2>&1 &
@@ -66,7 +76,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-echo "[4/4] Running Playwright E2E dashboard geometry + copilot drawer specs..."
+echo "[5/5] Running Playwright E2E dashboard geometry + copilot drawer specs..."
 (
   cd "$FRONTEND_DIR"
   npx playwright test e2e/19-dashboard-geometry.spec.js e2e/20-chatbot.spec.js --project=chromium-desktop --project=chromium-mobile
