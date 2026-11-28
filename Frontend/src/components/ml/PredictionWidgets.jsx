@@ -146,11 +146,11 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
     >
       {/* Header + 1d-5d Horizon Selector */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <Activity className="w-4 h-4 text-[var(--brass)] shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-[var(--ivory)] truncate">
-              AI Forecast · {symbol}
+            <h3 className="text-xs font-semibold text-[var(--ivory)] whitespace-nowrap">
+              {symbol} Forecast
             </h3>
           </div>
         </div>
@@ -165,7 +165,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
               type="button"
               onClick={() => setHorizon(h)}
               aria-pressed={horizon === h}
-              className={`px-2 py-1 rounded-md text-[10px] font-mono transition ${
+              className={`px-1.5 py-1 rounded-md text-[10px] font-mono transition cursor-pointer ${
                 horizon === h
                   ? 'bg-[var(--ivory)] text-[#0B0C0E] font-semibold'
                   : 'text-[var(--stone)] hover:text-[var(--ivory)]'
@@ -311,26 +311,31 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
 
           {/* Top Signal Factors */}
           {Array.isArray(p.factors) && p.factors.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {p.factors.slice(0, 3).map((factor, idx) => (
-                <span
-                  key={factor.name || factor.label || idx}
-                  className="inline-flex items-center gap-1 rounded-md border border-[rgba(255,255,255,0.07)] bg-[#181B1F] px-2 py-0.5 text-[10px] font-mono text-[var(--stone)]"
-                >
-                  <span
-                    className={
-                      factor.impact === 'positive'
-                        ? 'text-[var(--gain)]'
-                        : factor.impact === 'negative'
-                          ? 'text-[var(--loss)]'
-                          : 'text-[var(--stone)]'
-                    }
+            <div className="space-y-1">
+              {p.factors.slice(0, 3).map((factor, idx) => {
+                const label = typeof factor === 'string'
+                  ? factor
+                  : (factor?.label || factor?.name || '')
+                if (!label) return null
+                const tone = typeof factor === 'object' && factor?.impact === 'positive'
+                  ? 'text-[var(--gain)]'
+                  : typeof factor === 'object' && factor?.impact === 'negative'
+                    ? 'text-[var(--loss)]'
+                    : /oversold|neutral|positive|bull/i.test(label)
+                      ? 'text-[var(--gain)]'
+                      : /overbought|elevated|bear|dampened/i.test(label)
+                        ? 'text-[var(--loss)]'
+                        : 'text-[var(--brass)]'
+                return (
+                  <div
+                    key={`${label}-${idx}`}
+                    className="flex items-center gap-1.5 rounded-md border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/70 px-2 py-1 text-[10px] font-mono text-[var(--stone)]"
                   >
-                    •
-                  </span>
-                  <span className="truncate max-w-[140px]">{factor.label || factor.name}</span>
-                </span>
-              ))}
+                    <span className={tone}>•</span>
+                    <span className="truncate">{label}</span>
+                  </div>
+                )
+              })}
             </div>
           )}
 

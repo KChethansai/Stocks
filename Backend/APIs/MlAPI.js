@@ -234,7 +234,7 @@ mlApp.get('/model-status', async (req, res, next) => {
       canonicalPresent: trainedHorizons.length === horizons.length,
       trainedHorizons,
       heuristicFallback: trainedHorizons.length < horizons.length ? 'active' : 'standby',
-      inferenceBackend: runtime.onnxruntime && trainedHorizons.length === horizons.length
+      inferenceBackend: runtime.ortOk && trainedHorizons.length === horizons.length
         ? 'onnxruntime-node'
         : 'heuristic-fallback',
       featureSchema: schema,
