@@ -11,8 +11,7 @@ import {
   History,
   LogOut,
   RefreshCw,
-  Wallet,
-  Sparkles
+  Wallet
 } from 'lucide-react'
 import { useAuth } from '../../store/authStore'
 import { useTrade } from '../../store/tradeStore'
@@ -20,7 +19,6 @@ import { formatCurrency } from '../../utils/marketAnalytics'
 import { mergeAlertsWithConfirmed } from '../../utils/alertMerge'
 import toast from 'react-hot-toast'
 import { Button } from '../ui/Button'
-import { CHATBOT_ENABLED } from '../../lib/featureFlags'
 
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/+$/, '')
 
@@ -33,7 +31,7 @@ const formatAlertTime = (date) => {
   return `${Math.floor(minutes / 1440)}d ago`
 }
 
-export default function Topbar({ onOpenCommand, onOpenTrade, onOpenChat, onToggleMobileNav }) {
+export default function Topbar({ onOpenCommand, onOpenTrade, onToggleMobileNav }) {
   const { currentUser, logout } = useAuth()
   const { fetchStocks, stocks } = useTrade()
   const navigate = useNavigate()
@@ -301,21 +299,6 @@ export default function Topbar({ onOpenCommand, onOpenTrade, onOpenChat, onToggl
               {currentUser?.balance == null ? '—' : formatCurrency(currentUser.balance)}
             </span>
           </div>
-
-          {/* Copilot Trigger (hidden < md to preserve D8 390px/480px topbar width budget) */}
-          {CHATBOT_ENABLED && (
-            <Button
-              type="button"
-              onClick={onOpenChat}
-              variant="outline"
-              size="sm"
-              aria-label="Open MarketForge Copilot"
-              className="hidden md:inline-flex rounded-lg min-h-[44px] shrink-0"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--brass)]" strokeWidth={1.75} aria-hidden="true" />
-              <span>Copilot</span>
-            </Button>
-          )}
 
           {/* Trade CTA Button (label always visible; icon hides <480px) */}
           <Button

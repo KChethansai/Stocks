@@ -9,12 +9,10 @@ import {
   CandlestickChart as CandleIcon,
   LineChart as LineIcon,
   CheckCircle2,
-  Zap,
-  Sparkles
+  Zap
 } from 'lucide-react'
 import { useAuth } from '../store/authStore'
 import { useTrade } from '../store/tradeStore'
-import { useShell } from './layout/ShellContext'
 import {
   CandleChart,
   TerminalLineChart,
@@ -40,11 +38,9 @@ import {
   saveAutomationRule,
   patchAutomationRule
 } from './ml/predictionApi'
-import { CHATBOT_ENABLED } from '../lib/featureFlags'
 
 export default function Market() {
   const location = useLocation()
-  const { openChatDrawer } = useShell()
   const {
     stocks,
     fetchStocks,
@@ -627,17 +623,6 @@ export default function Market() {
                           }`}
                         />
                       </button>
-                      {CHATBOT_ENABLED && (
-                        <button
-                          type="button"
-                          onClick={() => openChatDrawer(selectedStock.symbol)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[rgba(255,255,255,0.1)] bg-[#181B1F] px-2 py-1 text-[11px] font-mono text-[var(--ivory)] transition hover:border-[var(--brass)]/50"
-                          aria-label={`Ask Copilot about ${selectedStock.symbol}`}
-                        >
-                          <Sparkles className="w-3 h-3 text-[var(--brass)]" strokeWidth={1.75} aria-hidden="true" />
-                          <span>Ask Copilot</span>
-                        </button>
-                      )}
                     </div>
                     <p className="text-xs text-[var(--stone-muted)] mt-1.5 flex items-center gap-2">
                       <span className="truncate">{selectedStock.name}</span>
