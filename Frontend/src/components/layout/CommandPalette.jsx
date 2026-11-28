@@ -19,6 +19,7 @@ import {
 import { useTrade } from '../../store/tradeStore'
 import { fmtMoney, fmtPct } from '../../utils/format'
 import { Button } from '../ui/Button'
+import { CHATBOT_ENABLED } from '../../lib/featureFlags'
 
 const NAV_ITEMS = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, category: 'Go to' },
@@ -102,7 +103,9 @@ export default function CommandPalette({ isOpen, onClose, onOpenTrade, onOpenCha
   const filteredActions = useMemo(() => {
     const rows = [
       { kind: 'action', section: 'actions', actionId: 'open-trade', label: 'Open trade', icon: PlusCircle },
-      { kind: 'action', section: 'actions', actionId: 'open-copilot', label: 'Ask Copilot', icon: Sparkles },
+      ...(CHATBOT_ENABLED
+        ? [{ kind: 'action', section: 'actions', actionId: 'open-copilot', label: 'Ask Copilot', icon: Sparkles }]
+        : []),
       { kind: 'action', section: 'actions', actionId: 'refresh-prices', label: 'Refresh prices', icon: RefreshCw },
     ]
     if (!query.trim()) return rows

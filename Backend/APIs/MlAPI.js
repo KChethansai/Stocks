@@ -207,6 +207,24 @@ mlApp.get('/model-status', async (req, res, next) => {
     const verification = verifyInstalled(releaseId)
     const trainedHorizons = horizons.filter((h) => perHorizon[h]?.ok)
     const isV3 = schema === 'features-v3.0'
+    const runtime = checkRuntime()
+    const holdoutMetrics = manifest?.holdout_metrics
+      ? horizons.reduce((acc, h) => {
+          const key = `${h}d`
+          const metrics = manifest.holdout_metrics[key]
+          if (!metrics) return acc
+          const art = manifest.artifacts?.[`h${h}`] || {}
+          acc[key] = {
+            ...metrics,
+            winner: art.winner || null,
+            modelId: art.model_id || null,
+            temperature: art.temperature ?? null,
+            conformalQ: art.conformal_q ?? null
+          }
+          return acc
+        }, {})
+      : null
+
     return res.status(200).json({
       releaseId,
       approved: verification.ok,
@@ -216,7 +234,14 @@ mlApp.get('/model-status', async (req, res, next) => {
       canonicalPresent: trainedHorizons.length === horizons.length,
       trainedHorizons,
       heuristicFallback: trainedHorizons.length < horizons.length ? 'active' : 'standby',
+      inferenceBackend: runtime.onnxruntime && trainedHorizons.length === horizons.length
+        ? 'onnxruntime-node'
+        : 'heuristic-fallback',
       featureSchema: schema,
+      featureCount: Array.isArray(manifest?.feature_columns) ? manifest.feature_columns.length : null,
+      sourceExperiment: manifest?.source_experiment || null,
+      holdoutWindow: manifest?.holdout_window || null,
+      holdoutMetrics,
       classOrder: manifest?.class_order || ['DOWN', 'NEUTRAL', 'UP'],
       predictionType: isV3 ? 'calibrated-direction-and-conformal-band' : 'direction-classifier',
       limitations: isV3
@@ -230,7 +255,7 @@ mlApp.get('/model-status', async (req, res, next) => {
             'Price targets and ranges are heuristic display projections, not trained forecasts.'
           ],
       horizons: perHorizon,
-      runtime: checkRuntime()
+      runtime
     })
   } catch (err) {
     next(err)

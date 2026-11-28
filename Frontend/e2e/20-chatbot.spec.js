@@ -6,6 +6,8 @@ import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { apiUser, gotoAuthenticated, collectPageErrors } from './helpers'
 
+test.skip(!process.env.VITE_ENABLE_CHATBOT, 'Chatbot UI temporarily hidden via feature flag')
+
 let entry
 test.beforeAll(async ({ request }) => {
   entry = await apiUser(request, 'copilot')

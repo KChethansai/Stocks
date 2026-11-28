@@ -7,6 +7,7 @@ import CommandPalette from './CommandPalette'
 import TradeModal from './TradeModal'
 import ChatDrawer from '../chat/ChatDrawer'
 import { ShellContext } from './ShellContext'
+import { CHATBOT_ENABLED } from '../../lib/featureFlags'
 import { useTrade } from '../../store/tradeStore'
 
 const ROUTE_TITLES = {
@@ -109,6 +110,7 @@ export default function AppShell({ children }) {
   }
 
   const openChatDrawer = (symbol = null) => {
+    if (!CHATBOT_ENABLED) return
     setChatSymbol(typeof symbol === 'string' && symbol.trim() ? symbol.trim().toUpperCase() : null)
     setChatOpen(true)
   }
@@ -173,12 +175,14 @@ export default function AppShell({ children }) {
         )}
 
         {/* Grounded AI Copilot Sheet */}
-        <ChatDrawer
-          open={chatOpen}
-          onClose={() => setChatOpen(false)}
-          contextSymbol={chatSymbol}
-          onOpenTrade={openTradeModal}
-        />
+        {CHATBOT_ENABLED && (
+          <ChatDrawer
+            open={chatOpen}
+            onClose={() => setChatOpen(false)}
+            contextSymbol={chatSymbol}
+            onOpenTrade={openTradeModal}
+          />
+        )}
       </div>
     </ShellContext.Provider>
   )

@@ -44,6 +44,12 @@
   "min_node_major": 20,
   "min_onnxruntime_node_major": 1,
   "source_experiment": "v3-20261127-163239",
+  "holdout_window": {
+    "start": "2025-11-24",
+    "end": "2026-11-23",
+    "n_rows": 7530,
+    "symbols": 39
+  },
   "horizon_map": {
     "1": "predictor-v3-1d.onnx",
     "2": "predictor-v3-2d.onnx",

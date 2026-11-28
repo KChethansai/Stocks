@@ -33,13 +33,14 @@ import { Select } from './ui/Select'
 import { normalizeSector } from '../utils/sectorTaxonomy'
 import Reveal from './ui/Reveal'
 import { QuantityStepper } from './ui/QuantityStepper'
-import { AutomationPanel } from './ml/PredictionWidgets'
+import { ForecastCard, AutomationPanel } from './ml/PredictionWidgets'
 import PriceAlertsPanel from './PriceAlertsPanel'
 import {
   fetchAutomationRules,
   saveAutomationRule,
   patchAutomationRule
 } from './ml/predictionApi'
+import { CHATBOT_ENABLED } from '../lib/featureFlags'
 
 export default function Market() {
   const location = useLocation()
@@ -80,6 +81,8 @@ export default function Market() {
   const [orderSide, setOrderSide] = useState('BUY') // 'BUY' | 'SELL'
   const [orderQuantity, setOrderQuantity] = useState(1)
   const [automationRule, setAutomationRule] = useState(null)
+  const [forecastHorizon, setForecastHorizon] = useState(1)
+  const [forecastAlphaVerified, setForecastAlphaVerified] = useState(false)
 
   // Confirm dialog keyboard contract: Escape cancels (unless executing),
   // focus lands on Confirm when the dialog opens.
@@ -624,15 +627,17 @@ export default function Market() {
                           }`}
                         />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => openChatDrawer(selectedStock.symbol)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[rgba(255,255,255,0.1)] bg-[#181B1F] px-2 py-1 text-[11px] font-mono text-[var(--ivory)] transition hover:border-[var(--brass)]/50"
-                        aria-label={`Ask Copilot about ${selectedStock.symbol}`}
-                      >
-                        <Sparkles className="w-3 h-3 text-[var(--brass)]" strokeWidth={1.75} aria-hidden="true" />
-                        <span>Ask Copilot</span>
-                      </button>
+                      {CHATBOT_ENABLED && (
+                        <button
+                          type="button"
+                          onClick={() => openChatDrawer(selectedStock.symbol)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[rgba(255,255,255,0.1)] bg-[#181B1F] px-2 py-1 text-[11px] font-mono text-[var(--ivory)] transition hover:border-[var(--brass)]/50"
+                          aria-label={`Ask Copilot about ${selectedStock.symbol}`}
+                        >
+                          <Sparkles className="w-3 h-3 text-[var(--brass)]" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Ask Copilot</span>
+                        </button>
+                      )}
                     </div>
                     <p className="text-xs text-[var(--stone-muted)] mt-1.5 flex items-center gap-2">
                       <span className="truncate">{selectedStock.name}</span>
@@ -769,9 +774,20 @@ export default function Market() {
         {/* Right Column: AI + Trade Ticket */}
         <Reveal as="aside" delay={0.1} className="w-full xl:w-80 shrink-0 flex flex-col gap-4 h-fit max-h-full overflow-y-auto">
           {selectedStock && (
+            <ForecastCard
+              symbol={selectedStock.symbol}
+              horizon={forecastHorizon}
+              onHorizonChange={setForecastHorizon}
+              onPredictionLoaded={(pred) => setForecastAlphaVerified(pred?.alphaVerified === true)}
+            />
+          )}
+
+          {selectedStock && (
             <AutomationPanel
               symbol={selectedStock.symbol}
               automationRule={automationRule}
+              alphaVerified={forecastAlphaVerified}
+              defaultHorizon={forecastHorizon}
               onSaveAutomation={handleSaveAutomation}
               onToggleAutomation={handleToggleAutomation}
             />
