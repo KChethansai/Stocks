@@ -22,14 +22,14 @@ const DIR_OPTIONS = [
 ]
 
 const ACTION_OPTIONS = [
-  { value: 'ALERT', label: 'Alert Only' },
+  { value: 'ALERT', label: 'Alert' },
   { value: 'BUY', label: 'Buy (Guarded)' },
   { value: 'SELL', label: 'Sell (Guarded)' }
 ]
 
 const HORIZON_OPTIONS = HORIZONS.map((h) => ({
   value: String(h),
-  label: `${h}d Horizon`
+  label: `${h}d`
 }))
 
 const fmtPrice = (value) =>
@@ -67,8 +67,7 @@ const convictionColor = (tier) => {
 }
 
 /**
- * Parse verbose backend signal factor sentences into crisp 2-column metric rows
- * without truncating text or exposing internal slugs.
+ * Convert backend signal factor sentences into clean 2-column metric rows.
  */
 function parseFactorRows(factors) {
   if (!Array.isArray(factors)) return []
@@ -132,18 +131,18 @@ function parseFactorRows(factors) {
 const directionStyle = (dir) => {
   if (dir === 'UP') {
     return {
-      pill: 'text-[var(--gain)] bg-[rgba(79,178,134,0.12)] border-[rgba(79,178,134,0.3)]',
+      pill: 'text-[var(--gain)] bg-[var(--positive-subtle)] border-[var(--gain)]/30',
       Icon: ArrowUpRight
     }
   }
   if (dir === 'DOWN') {
     return {
-      pill: 'text-[var(--loss)] bg-[rgba(220,76,76,0.12)] border-[rgba(220,76,76,0.3)]',
+      pill: 'text-[var(--loss)] bg-[var(--negative-subtle)] border-[var(--loss)]/30',
       Icon: ArrowDownRight
     }
   }
   return {
-    pill: 'text-[var(--stone)] bg-[#181B1F] border-[rgba(255,255,255,0.08)]',
+    pill: 'text-[var(--stone)] bg-[var(--ink-800)] border-[var(--hairline)]',
     Icon: Minus
   }
 }
@@ -224,9 +223,9 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
   return (
     <section
       aria-label={`ML Forecast for ${symbol}`}
-      className="bg-[#111316] rounded-2xl border border-[rgba(255,255,255,0.08)] p-4 flex flex-col gap-3.5 shadow-xl"
+      className="bg-[var(--ink-900)] rounded-2xl border border-[var(--hairline)] p-4 flex flex-col gap-3"
     >
-      {/* Header + 1d-5d Horizon Selector */}
+      {/* Header + Horizon Switcher */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Activity className="w-3.5 h-3.5 text-[var(--brass)] shrink-0" aria-hidden="true" />
@@ -237,7 +236,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
         <div
           role="group"
           aria-label="Forecast horizon"
-          className="flex items-center gap-0.5 rounded-lg bg-[#181B1F] p-0.5 border border-[rgba(255,255,255,0.08)] shrink-0"
+          className="flex items-center gap-0.5 rounded-lg bg-[var(--ink-800)] p-0.5 border border-[var(--hairline)] shrink-0"
         >
           {HORIZONS.map((h) => (
             <button
@@ -245,9 +244,9 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
               type="button"
               onClick={() => setHorizon(h)}
               aria-pressed={horizon === h}
-              className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono transition cursor-pointer ${
+              className={`px-1.5 py-0.5 rounded-md text-[11px] mf-num transition cursor-pointer ${
                 horizon === h
-                  ? 'bg-[var(--ivory)] text-[#0B0C0E] font-semibold'
+                  ? 'bg-[var(--ivory)] text-[var(--ink-950)] font-semibold'
                   : 'text-[var(--stone)] hover:text-[var(--ivory)]'
               }`}
             >
@@ -258,15 +257,15 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
       </div>
 
       {state.loading && (
-        <div className="space-y-2.5 animate-pulse py-1" aria-busy="true">
-          <div className="h-7 w-2/3 rounded-lg bg-[#181B1F]" />
-          <div className="h-3 w-full rounded bg-[#181B1F]" />
-          <div className="h-10 w-full rounded-lg bg-[#181B1F]" />
+        <div className="space-y-2 animate-pulse py-1" aria-busy="true">
+          <div className="h-6 w-2/3 rounded-md bg-[var(--ink-800)]" />
+          <div className="h-2.5 w-full rounded bg-[var(--ink-800)]" />
+          <div className="h-8 w-full rounded-md bg-[var(--ink-800)]" />
         </div>
       )}
 
       {!state.loading && !p && (
-        <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/70 p-3 text-xs text-[var(--stone)]">
+        <div className="py-2 text-xs text-[var(--stone)]">
           {state.message || 'Forecast temporarily unavailable.'}
         </div>
       )}
@@ -275,35 +274,33 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
         <>
           {/* Direction + Inline Conviction + Confidence */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
               <span
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-mono font-semibold ${dirStyle.pill}`}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs mf-num font-semibold ${dirStyle.pill}`}
               >
                 <DirIcon className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{p.direction}</span>
               </span>
               {p.signalStrength?.tier && (
-                <span className={`text-xs font-medium ${convictionColor(p.signalStrength.tier)}`}>
+                <span className={`text-xs font-medium truncate ${convictionColor(p.signalStrength.tier)}`}>
                   {convictionLabel(p.signalStrength.tier)}
                 </span>
               )}
             </div>
 
             <div className="text-right shrink-0">
-              <div className="text-lg font-mono font-semibold tabular-nums text-[var(--ivory)] leading-none">
+              <div className="text-lg font-semibold mf-num text-[var(--ivory)] leading-none">
                 {fmtPct(p.confidence, 1)}
               </div>
-              <div className="text-[11px] text-[var(--stone)] mt-0.5">
-                Confidence
-              </div>
+              <div className="text-[11px] text-[var(--stone)] mt-0.5">Confidence</div>
             </div>
           </div>
 
-          {/* 3-Class Calibrated Probability Bar */}
+          {/* Segmented Class Probability Bar */}
           {probs && (
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div
-                className="flex h-2 w-full overflow-hidden rounded-full bg-[#181B1F] border border-[rgba(255,255,255,0.06)]"
+                className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--ink-800)]"
                 aria-label="Class probabilities"
               >
                 <div
@@ -313,7 +310,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                 />
                 <div
                   style={{ width: `${neutralPct}%` }}
-                  className="bg-[#525760] transition-[width] duration-300"
+                  className="bg-[var(--stone-muted)]/50 transition-[width] duration-300"
                   title={`Flat ${neutralPct.toFixed(1)}%`}
                 />
                 <div
@@ -322,7 +319,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                   title={`Up ${upPct.toFixed(1)}%`}
                 />
               </div>
-              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--stone)]">
+              <div className="flex items-center justify-between text-[11px] mf-num text-[var(--stone)]">
                 <span className="text-[var(--loss)]">Down {Math.round(downPct)}%</span>
                 <span>Flat {Math.round(neutralPct)}%</span>
                 <span className="text-[var(--gain)]">Up {Math.round(upPct)}%</span>
@@ -330,16 +327,16 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
             </div>
           )}
 
-          {/* Expected Range Band */}
+          {/* Hairline-Separated 80% Range Track */}
           {Number.isFinite(lo) && Number.isFinite(hi) && (
-            <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#181B1F]/60 p-3 space-y-2.5">
+            <div className="pt-2.5 border-t border-[var(--hairline)] space-y-2">
               <div className="flex items-center justify-between text-[11px] text-[var(--stone)]">
                 <span>
-                  Expected Range <span className="text-[var(--stone-muted)]">· 80% Band</span>
+                  Expected Range <span className="text-[var(--stone-muted)]">(80% Band)</span>
                 </span>
                 {Number.isFinite(p.expectedChangePct) && (
                   <span
-                    className={`font-mono tabular-nums font-semibold ${
+                    className={`mf-num font-semibold ${
                       p.expectedChangePct >= 0 ? 'text-[var(--gain)]' : 'text-[var(--loss)]'
                     }`}
                   >
@@ -348,7 +345,7 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                 )}
               </div>
 
-              <div className="relative h-2 rounded-full bg-[#0B0C0E] border border-[rgba(255,255,255,0.08)]">
+              <div className="relative h-1.5 rounded-full bg-[var(--ink-800)]">
                 <div
                   className="absolute inset-y-0 left-0 right-0 rounded-full opacity-35"
                   style={{
@@ -359,17 +356,17 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
                   <span
                     title={`Current ${fmtPrice(cur)}`}
                     style={{ left: `${curPos}%` }}
-                    className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-3.5 rounded-full bg-[var(--stone)]"
+                    className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-3 rounded-full bg-[var(--stone)]"
                   />
                 )}
                 <span
                   title={`Expected ${fmtPrice(med)}`}
                   style={{ left: `${medPos}%` }}
-                  className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[var(--ivory)] border border-[#0B0C0E] shadow"
+                  className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[var(--ivory)] border border-[var(--ink-950)]"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+              <div className="grid grid-cols-3 gap-2 text-xs mf-num">
                 <div>
                   <span className="font-sans text-[11px] text-[var(--stone)] block">Lower Bound</span>
                   <span className="text-[var(--ivory)]">{fmtPrice(lo)}</span>
@@ -388,12 +385,12 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
 
           {/* Key Metric Rows */}
           {factorRows.length > 0 && (
-            <div className="rounded-xl border border-[rgba(255,255,255,0.06)] bg-[#0B0C0E]/50 px-3 py-2 divide-y divide-[rgba(255,255,255,0.05)]">
+            <div className="pt-1.5 border-t border-[var(--hairline)] divide-y divide-[var(--hairline)]">
               {factorRows.map((row) => (
                 <div key={row.label} className="flex items-center justify-between py-1.5 text-xs">
                   <span className="text-[var(--stone)]">{row.label}</span>
                   <span
-                    className={`font-mono font-medium tabular-nums ${
+                    className={`mf-num font-medium ${
                       row.tone === 'gain'
                         ? 'text-[var(--gain)]'
                         : row.tone === 'loss'
@@ -408,8 +405,8 @@ export function ForecastCard({ symbol, horizon: controlledHorizon, onHorizonChan
             </div>
           )}
 
-          {/* Clean Engine Footer */}
-          <div className="pt-2 border-t border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-2 text-xs text-[var(--stone)]">
+          {/* Footer */}
+          <div className="pt-2 border-t border-[var(--hairline)] flex items-center justify-between gap-2 text-xs text-[var(--stone)]">
             <div className="flex items-center gap-1.5 min-w-0">
               {isTrainedOnnx ? (
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--gain)] shrink-0" aria-hidden="true" />
@@ -441,6 +438,10 @@ export function AutomationPanel({
   const [threshold, setThreshold] = useState(
     Math.round((automationRule?.confidenceThreshold || 0.65) * 100)
   )
+  const [quantity, setQuantity] = useState(automationRule?.quantity || 1)
+  const [budget, setBudget] = useState(
+    automationRule?.budgetPerTrade > 0 ? String(automationRule.budgetPerTrade) : ''
+  )
   const [horizonDays, setHorizonDays] = useState(
     String(automationRule?.horizonDays || defaultHorizon || 1)
   )
@@ -450,6 +451,8 @@ export function AutomationPanel({
     setDirection(automationRule?.direction || 'ANY')
     setAction(automationRule?.action || 'ALERT')
     setThreshold(Math.round((automationRule?.confidenceThreshold || 0.65) * 100))
+    setQuantity(automationRule?.quantity || 1)
+    setBudget(automationRule?.budgetPerTrade > 0 ? String(automationRule.budgetPerTrade) : '')
     setHorizonDays(String(automationRule?.horizonDays || defaultHorizon || 1))
   }, [automationRule, defaultHorizon])
 
@@ -457,13 +460,15 @@ export function AutomationPanel({
     e.preventDefault()
     setSaving(true)
     try {
+      const parsedBudget = Number(budget)
       await onSaveAutomation?.({
         symbol,
         direction,
         action,
         horizonDays: Number(horizonDays),
         confidenceThreshold: Number(threshold) / 100,
-        quantity: 1,
+        quantity: Math.max(1, Number.parseInt(quantity, 10) || 1),
+        budgetPerTrade: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 0,
         enabled: true
       })
     } finally {
@@ -472,20 +477,20 @@ export function AutomationPanel({
   }
 
   return (
-    <div className="bg-[#111316] rounded-2xl border border-[rgba(255,255,255,0.08)] p-4 space-y-3">
+    <div className="bg-[var(--ink-900)] rounded-2xl border border-[var(--hairline)] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[var(--ivory)] flex items-center gap-2">
-          <Bot className="w-4 h-4 text-[var(--brass)]" aria-hidden="true" />
+        <span className="text-xs font-semibold text-[var(--ivory)] flex items-center gap-1.5">
+          <Bot className="w-3.5 h-3.5 text-[var(--brass)]" aria-hidden="true" />
           <span>Automation Rule</span>
         </span>
         {automationRule && (
           <button
             type="button"
             onClick={() => onToggleAutomation?.(symbol, !automationRule.enabled)}
-            className={`text-[11px] font-mono px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
+            className={`text-[11px] mf-num px-2 py-0.5 rounded-md border transition cursor-pointer ${
               automationRule.enabled
-                ? 'bg-[rgba(79,178,134,0.12)] text-[var(--gain)] border-[rgba(79,178,134,0.3)]'
-                : 'bg-[#181B1F] text-[var(--stone)] border-[rgba(255,255,255,0.08)]'
+                ? 'bg-[var(--positive-subtle)] text-[var(--gain)] border-[var(--gain)]/30'
+                : 'bg-[var(--ink-800)] text-[var(--stone)] border-[var(--hairline)]'
             }`}
           >
             {automationRule.enabled ? 'Active' : 'Paused'}
@@ -494,11 +499,9 @@ export function AutomationPanel({
       </div>
 
       <form onSubmit={submit} className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <div>
-            <label className="text-[11px] text-[var(--stone)] block mb-1">
-              Trigger
-            </label>
+            <label className="text-[11px] text-[var(--stone)] block mb-1">Trigger</label>
             <Select
               ariaLabel="Automation direction"
               value={direction}
@@ -508,9 +511,7 @@ export function AutomationPanel({
           </div>
 
           <div>
-            <label className="text-[11px] text-[var(--stone)] block mb-1">
-              Action
-            </label>
+            <label className="text-[11px] text-[var(--stone)] block mb-1">Action</label>
             <Select
               ariaLabel="Automation action"
               value={action}
@@ -518,13 +519,9 @@ export function AutomationPanel({
               options={ACTION_OPTIONS}
             />
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[11px] text-[var(--stone)] block mb-1">
-              Horizon
-            </label>
+            <label className="text-[11px] text-[var(--stone)] block mb-1">Horizon</label>
             <Select
               ariaLabel="Automation horizon"
               value={horizonDays}
@@ -532,31 +529,71 @@ export function AutomationPanel({
               options={HORIZON_OPTIONS}
             />
           </div>
+        </div>
+
+        {/* Tight 3-Parameter Inputs: Confidence %, Quantity shares, Max Order $ */}
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label htmlFor={`rule-conf-${symbol}`} className="text-[11px] text-[var(--stone)] block mb-1">
+              Confidence
+            </label>
+            <div className="flex items-center h-[34px] px-2 bg-[var(--ink-800)] border border-[var(--hairline)] focus-within:border-[var(--brass)] rounded-lg">
+              <input
+                id={`rule-conf-${symbol}`}
+                type="number"
+                min="30"
+                max="95"
+                value={threshold}
+                onChange={(e) => setThreshold(e.target.value)}
+                className="w-full min-w-0 bg-transparent text-xs mf-num text-[var(--ivory)] focus:outline-none"
+              />
+              <span className="text-[11px] mf-num text-[var(--stone-muted)] ml-1 shrink-0">%</span>
+            </div>
+          </div>
 
           <div>
-            <label
-              htmlFor={`rule-conf-${symbol}`}
-              className="text-[11px] text-[var(--stone)] block mb-1"
-            >
-              Min Conf %
+            <label htmlFor={`rule-qty-${symbol}`} className="text-[11px] text-[var(--stone)] block mb-1">
+              Quantity
             </label>
-            <input
-              id={`rule-conf-${symbol}`}
-              type="number"
-              min="30"
-              max="95"
-              value={threshold}
-              onChange={(e) => setThreshold(e.target.value)}
-              className="w-full h-[34px] px-2.5 bg-[#181B1F] border border-[rgba(255,255,255,0.1)] rounded-lg text-xs font-mono tabular-nums text-[var(--ivory)] focus:outline-none focus:border-[var(--brass)]"
-            />
+            <div className="flex items-center h-[34px] px-2 bg-[var(--ink-800)] border border-[var(--hairline)] focus-within:border-[var(--brass)] rounded-lg">
+              <input
+                id={`rule-qty-${symbol}`}
+                type="number"
+                min="1"
+                max="10000"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="w-full min-w-0 bg-transparent text-xs mf-num text-[var(--ivory)] focus:outline-none"
+              />
+              <span className="text-[11px] text-[var(--stone-muted)] ml-1 shrink-0">shares</span>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={`rule-budget-${symbol}`} className="text-[11px] text-[var(--stone)] block mb-1">
+              Max Order
+            </label>
+            <div className="flex items-center h-[34px] px-2 bg-[var(--ink-800)] border border-[var(--hairline)] focus-within:border-[var(--brass)] rounded-lg">
+              <span className="text-[11px] mf-num text-[var(--stone-muted)] mr-1 shrink-0">$</span>
+              <input
+                id={`rule-budget-${symbol}`}
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Auto"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                className="w-full min-w-0 bg-transparent text-xs mf-num text-[var(--ivory)] placeholder:text-[var(--stone-muted)] focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 
         {action !== 'ALERT' && !alphaVerified && (
-          <div className="rounded-lg border border-[rgba(201,169,110,0.3)] bg-[rgba(201,169,110,0.08)] px-2.5 py-2 text-xs text-[var(--brass)] flex items-start gap-2">
+          <div className="rounded-lg border border-[var(--brass)]/30 bg-[var(--accent-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--brass)] flex items-start gap-2">
             <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Auto-trading is guarded in paper mode. Use <strong>Alert Only</strong> for live signals.
+              Auto-trading is guarded in paper mode. Use <strong>Alert</strong> for live notifications.
             </span>
           </div>
         )}
